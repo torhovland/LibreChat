@@ -35,6 +35,28 @@ spec:
               value: 'true'
             - name: NODE_OPTIONS
               value: '--max-old-space-size=768'
+            # Zoho Mail MCP credentials. The MCP server is started as a stdio
+            # child by librechat.yaml, which expands these into its env block.
+            - name: ZOHO_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: zoho-mail-client-id
+                  key: latest
+            - name: ZOHO_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: zoho-mail-client-secret
+                  key: latest
+            - name: ZOHO_REFRESH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zoho-mail-refresh-token
+                  key: latest
+            - name: ZOHO_DATA_CENTER
+              valueFrom:
+                secretKeyRef:
+                  name: zoho-mail-data-center
+                  key: latest
           volumeMounts:
             - name: env-secret
               mountPath: /secrets/env

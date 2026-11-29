@@ -11,6 +11,7 @@ for uploads/images, and a Meilisearch sidecar.
   - `meilisearch`: sidecar on `127.0.0.1:7700`
   - `/app/uploads` and `/app/client/public/images`: GCS FUSE mounts
   - `/app/.env` and `/app/librechat.yaml`: Secret Manager volumes
+  - `/app/mcp/zoho-mail`: Zoho Mail MCP server (stdio), started from `librechat.yaml`
 - `librechat-admin` Cloud Run service (the admin panel image)
 - MongoDB Atlas M0 for the `LibreChat` database
 - Cloud Run domain mappings for the public and admin hostnames
@@ -125,6 +126,85 @@ gcloud run services add-iam-policy-binding librechat \
 gcloud run services add-iam-policy-binding librechat-admin \
   --region="$REGION" --member=allUsers --role=roles/run.invoker
 ```
+
+## Zoho Mail MCP
+
+The API image includes the Zoho Mail MCP server under
+`deploy/cloudrun/mcp/zoho-mail` (vendored MIT source, installed at image build).
+`librechat.yaml` starts it as a stdio child process. Process-backed MCP servers
+are shared by every user of the deployment, so everyone with access to this
+LibreChat instance can use the same Zoho mailbox.
+
+Credentials are **not** stored in the `librechat-env` dotenv secret. They are
+separate Secret Manager secrets, injected as environment variables by
+`service.yaml.tmpl`, and expanded into the server's `env` block in
+`librechat.yaml`.
+
+### 1. Create the secrets
+
+Use the values already in `zoho-mail-mcp/.env`:
+
+```sh
+# From the LibreChat repo root, with zoho-mail-mcp as a sibling checkout.
+set -a; . ../zoho-mail-mcp/.env; set +a
+
+printf '%s' "$ZOHO_CLIENT_ID"     | gcloud secrets create zoho-mail-client-id     --data-file=- --project="$PROJECT_ID"
+printf '%s' "$ZOHO_CLIENT_SECRET" | gcloud secrets create zoho-mail-client-secret --data-file=- --project="$PROJECT_ID"
+printf '%s' "$ZOHO_REFRESH_TOKEN" | gcloud secrets create zoho-mail-refresh-token --data-file=- --project="$PROJECT_ID"
+printf '%s' "$ZOHO_DATA_CENTER"   | gcloud secrets create zoho-mail-data-center   --data-file=- --project="$PROJECT_ID"
+```
+
+If a secret already exists, add a new version instead:
+`gcloud secrets versions add <secret> --data-file=- --project="$PROJECT_ID"`.
+
+Allow the Cloud Run runtime service account to read them:
+
+```sh
+for secret in zoho-mail-client-id zoho-mail-client-secret \
+              zoho-mail-refresh-token zoho-mail-data-center; do
+  gcloud secrets add-iam-policy-binding "$secret" \
+    --project="$PROJECT_ID" \
+    --member="serviceAccount:$SERVICE_ACCOUNT" \
+    --role=roles/secretmanager.secretAccessor
+done
+```
+
+### 2. Add the server to the deployed config
+
+The production `librechat.yaml` lives in the `librechat-yaml` secret. Append the
+top-level block from `deploy/cloudrun/zoho-mail-mcp.fragment.yaml`:
+
+```sh
+gcloud secrets versions access latest --secret=librechat-yaml --out-file=/tmp/librechat.yaml --project="$PROJECT_ID"
+if grep -q '^mcpServers:' /tmp/librechat.yaml; then
+  echo "mcpServers already exists; merge the fragment by hand"
+else
+  printf '\n' >> /tmp/librechat.yaml
+  cat deploy/cloudrun/zoho-mail-mcp.fragment.yaml >> /tmp/librechat.yaml
+fi
+gcloud secrets versions add librechat-yaml --data-file=/tmp/librechat.yaml --project="$PROJECT_ID"
+```
+
+The fragment references `${ZOHO_CLIENT_ID}`, `${ZOHO_CLIENT_SECRET}`,
+`${ZOHO_REFRESH_TOKEN}` and `${ZOHO_DATA_CENTER}`. Do not add a reference to an
+optional variable whose secret does not exist: LibreChat passes the literal
+`${NAME}` through when the variable is unset, which the MCP server then treats
+as a value. `ZOHO_ACCOUNT_ID`, `ZOHO_FROM_ADDRESS` and
+`ZOHO_ALLOW_PERMANENT_DELETE` are supported when you want them: create the
+secret, add a `secretKeyRef` in `service.yaml.tmpl`, and add the line to the
+fragment.
+
+### 3. Deploy and verify
+
+Deploy a new revision (release workflow, or `build.sh` plus
+`gcloud run services replace`). The entrypoint copies the new yaml secret into
+`/app/librechat.yaml` at container start. In the LibreChat UI, open the MCP
+tools menu and `zoho-mail` should list 33 tools. A quick check from Cloud Logging
+is the `zoho-mail` MCP connection at startup.
+
+To update the vendored server, replace the files under
+`deploy/cloudrun/mcp/zoho-mail` from a newer upstream commit and record the new
+commit in the Dockerfile's comment.
 
 ## Domain mappings
 
