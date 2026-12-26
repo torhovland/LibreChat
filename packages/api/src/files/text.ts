@@ -1,0 +1,155 @@
+import axios from 'axios';
+import FormData from 'form-data';
+import { createReadStream } from 'fs';
+import { logger } from '@librechat/data-schemas';
+import { FileSources } from 'librechat-data-provider';
+import type { DecodeTextOptions } from './decode';
+import type { TurnCaller } from '~/agents/scope';
+import { logAxiosError, readFileAsBuffer } from '~/utils';
+import { getFileExtractionLogDetails } from './extract';
+import { getRagFileOptions } from './rag/upload';
+import { generateRagToken } from '~/crypto/jwt';
+import { decodeTextBuffer } from './decode';
+import { isMarkdownFile } from './mime';
+
+/**
+ * Attempts to parse text using RAG API, falls back to native text parsing.
+ * @param params - The parameters object
+ * @param params.req - The Express request object
+ * @param params.file - The uploaded file
+ * @param params.file_id - The file ID
+ * @param params.allowNativeFallback - When false, throw instead of falling back to native parsing
+ *   if the RAG API is unavailable. Callers handling document types (docx/pdf/etc.) set this so a
+ *   RAG outage can be routed to the built-in document parser rather than degraded to raw bytes.
+ * @returns
+ */
+export async function parseText({
+  req,
+  file,
+  file_id,
+  allowNativeFallback = true,
+}: {
+  req: TurnCaller;
+  file: Express.Multer.File;
+  file_id: string;
+  allowNativeFallback?: boolean;
+}): Promise<{ text: string; bytes: number; source: string }> {
+  const getExtractionLogDetails = (error: unknown) =>
+    getFileExtractionLogDetails({
+      filters: req.config?.filters,
+      filename: file.originalname,
+      fileId: file_id,
+      error,
+    });
+  const { contentProtected, fileLabel } = getExtractionLogDetails(undefined);
+  const logRagError = (message: string, error: unknown): void => {
+    if (!contentProtected) {
+      logAxiosError({ message, error });
+      return;
+    }
+    logger.error(message, getExtractionLogDetails(error).errorMetadata);
+  };
+  const decodeOptions: DecodeTextOptions = {
+    allowWindows1252: req.config?.fileConfig?.text?.allowWindows1252Fallback ?? true,
+  };
+  const nativeFallback = (): Promise<{ text: string; bytes: number; source: string }> => {
+    if (!allowNativeFallback) {
+      throw new Error(
+        `[parseText] RAG text extraction unavailable for ${fileLabel} and native fallback is disabled`,
+      );
+    }
+    return parseTextNative(file, decodeOptions);
+  };
+
+  if (!process.env.RAG_API_URL) {
+    logger.debug('[parseText] RAG_API_URL not defined');
+    return nativeFallback();
+  }
+
+  if (isMarkdownFile(file)) {
+    const markdownFileLabel = contentProtected ? fileLabel : file.originalname;
+    logger.debug(
+      `[parseText] Markdown file detected (${markdownFileLabel}, ${file.mimetype}), using native parsing to preserve raw formatting`,
+    );
+    return parseTextNative(file, decodeOptions);
+  }
+
+  const userId = req.user?.id;
+  if (!userId) {
+    logger.debug('[parseText] No user ID provided');
+    return nativeFallback();
+  }
+
+  try {
+    const healthResponse = await axios.get(`${process.env.RAG_API_URL}/health`, {
+      timeout: 10000,
+    });
+    if (healthResponse?.statusText !== 'OK' && healthResponse?.status !== 200) {
+      logger.debug('[parseText] RAG API health check failed');
+      return nativeFallback();
+    }
+  } catch (healthError) {
+    logRagError('[parseText] RAG API health check failed:', healthError);
+    return nativeFallback();
+  }
+
+  try {
+    const jwtToken = generateRagToken(userId);
+    const formData = new FormData();
+    formData.append('file_id', file_id);
+    formData.append('file', createReadStream(file.path), getRagFileOptions(file));
+
+    const formHeaders = formData.getHeaders();
+
+    const response = await axios.post(`${process.env.RAG_API_URL}/text`, formData, {
+      headers: {
+        Authorization: `Bearer ${jwtToken}`,
+        accept: 'application/json',
+        ...formHeaders,
+      },
+      timeout: 300000,
+    });
+
+    const responseData = response.data;
+    logger.debug(`[parseText] RAG API completed successfully (${response.status})`);
+
+    if (!('text' in responseData)) {
+      throw new Error('RAG API did not return parsed text');
+    }
+
+    return {
+      text: responseData.text,
+      bytes: Buffer.byteLength(responseData.text, 'utf8'),
+      source: FileSources.text,
+    };
+  } catch (error) {
+    logRagError('[parseText] RAG API text parsing failed', error);
+    return nativeFallback();
+  }
+}
+
+/**
+ * Native JavaScript text parsing fallback
+ * Simple text file reading - complex formats handled by RAG API
+ * @param file - The uploaded file
+ * @returns
+ */
+export async function parseTextNative(
+  file: Express.Multer.File,
+  options?: DecodeTextOptions,
+): Promise<{
+  text: string;
+  bytes: number;
+  source: string;
+}> {
+  const { content: buffer } = await readFileAsBuffer(file.path, {
+    fileSize: file.size,
+  });
+  const text = decodeTextBuffer(buffer, options);
+
+  return {
+    text,
+    bytes: Buffer.byteLength(text, 'utf8'),
+    source: FileSources.text,
+  };
+}

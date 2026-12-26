@@ -1,0 +1,70 @@
+import React from 'react';
+import { LiveStatus } from '@librechat/client';
+import type { ReactNode } from 'react';
+import { useWorkspace } from '~/components/Workspace/presentation';
+import EdgeFades, { fadeInset } from './EdgeFades';
+import { useLocalize } from '~/hooks';
+import { cn } from '~/utils';
+
+/**
+ * Scrolling content region of a side panel, and the single place that decides
+ * which state to draw. Pass the query's `isLoading` rather than `isFetching`:
+ * a refetch that already has rows on screen should leave them alone instead of
+ * replacing them with a skeleton.
+ *
+ * Forwards a ref to the scroll container so panels that fetch on scroll can
+ * attach their listener. It never scrolls sideways: content wider than the panel scrolls
+ * inside its own region instead of sliding the whole column.
+ */
+const PanelContent = React.forwardRef<
+  HTMLDivElement,
+  {
+    isLoading: boolean;
+    isEmpty?: boolean;
+    /** Shaped like the rows it stands in for */
+    skeleton: ReactNode;
+    empty?: ReactNode;
+    children?: ReactNode;
+    className?: string;
+  }
+>(({ isLoading, isEmpty, skeleton, empty, children, className }, ref) => {
+  const localize = useLocalize();
+  const workspace = useWorkspace();
+
+  const renderContent = () => {
+    if (isLoading) {
+      return skeleton;
+    }
+    if (isEmpty === true && empty != null) {
+      return empty;
+    }
+    return children;
+  };
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={ref}
+        aria-busy={isLoading}
+        className={cn(
+          'min-h-0 flex-1 overflow-x-hidden overflow-y-auto has-[>[data-empty-state]]:flex has-[>[data-empty-state]]:flex-col',
+          className,
+          /* After the caller's classes: a panel's own `pb-3` must not leave its last row under
+             the bottom fade. */
+          fadeInset,
+          /* The page column already sets the inset a narrow sidebar adds per panel. */
+          workspace && 'px-0',
+        )}
+      >
+        {renderContent()}
+      </div>
+      {/* Skeleton rows are decorative, so a live region carries the announcement */}
+      <LiveStatus message={isLoading ? localize('com_ui_loading') : ''} />
+      <EdgeFades surface={workspace ? 'page' : 'sidebar'} />
+    </div>
+  );
+});
+
+PanelContent.displayName = 'PanelContent';
+
+export default PanelContent;

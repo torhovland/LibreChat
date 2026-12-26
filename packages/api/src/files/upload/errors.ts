@@ -1,0 +1,43 @@
+/** A direct audio attachment must be representable before the upload is persisted. */
+export class UnsupportedProviderAudioError extends Error {
+  readonly userErrorStatusCode = 415;
+
+  constructor() {
+    super('com_error_files_provider_audio_format');
+    this.name = 'UnsupportedProviderAudioError';
+  }
+}
+
+/** Expected admission pressure, not a malformed document or an internal failure. */
+export class SpreadsheetBusyError extends Error {
+  readonly code = 'SPREADSHEET_BUSY';
+  readonly userErrorStatusCode = 503;
+
+  constructor() {
+    super('Spreadsheet processing is busy; retry later.');
+    this.name = 'SpreadsheetBusyError';
+  }
+}
+
+/** The deployment has no Code Interpreter service to receive an upload. */
+export class CodeUploadsNotConfiguredError extends Error {
+  readonly code = 'CODE_UPLOADS_NOT_CONFIGURED';
+
+  constructor() {
+    super('Configure LIBRECHAT_CODE_BASEURL or LIBRECHAT_CODE_API_KEY for code uploads.');
+    this.name = 'CodeUploadsNotConfiguredError';
+  }
+}
+
+/** Uploaded text file cannot be decoded cleanly as supported plain text. */
+export class UnsupportedTextEncodingError extends Error {
+  readonly code = 'UNSUPPORTED_TEXT_ENCODING';
+  readonly userErrorStatusCode = 400;
+  readonly reason?: string;
+
+  constructor(reason?: string) {
+    super('com_error_files_unsupported_text_encoding');
+    this.name = 'UnsupportedTextEncodingError';
+    this.reason = reason;
+  }
+}

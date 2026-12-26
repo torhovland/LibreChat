@@ -1,0 +1,84 @@
+/* AnimatedTabs.css */
+.animated-tab-panel {
+  transition-property: opacity, translate;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  transition-duration: 200ms;
+  animation-duration: 200ms;
+}
+
+/* Sliding underline indicator for tabs (compositor-only transform on leaf element) */
+.animated-tab-list {
+  position: relative;
+}
+
+.animated-tab-list > [data-tab-indicator] {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background-color: currentColor;
+  pointer-events: none;
+  transform-origin: 0 0;
+  opacity: 0;
+  transition: none;
+}
+
+.animated-tab {
+  position: relative;
+}
+
+.animated-tab[data-state='active'] {
+  border-bottom-color: transparent !important;
+}
+
+.animated-tab-panel[data-enter] {
+  opacity: 1 !important;
+  translate: 0 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animated-tab-panel,
+  .animated-tab-list > [data-tab-indicator] {
+    transition: none;
+  }
+}
+
+.animated-tab-panel:not([data-open]) {
+  position: absolute;
+  top: 0px;
+}
+
+.animated-panels:has(> [data-was-open]) > .animated-tab-panel {
+  opacity: 0;
+  translate: -100%;
+}
+
+.animated-panels [data-was-open] ~ .animated-tab-panel,
+.animated-panels [data-open] ~ .animated-tab-panel {
+  translate: 100%;
+}
+
+.animated-panels:dir(rtl):has(> [data-was-open]) > .animated-tab-panel {
+  translate: 100%;
+}
+
+.animated-panels:dir(rtl) [data-was-open] ~ .animated-tab-panel,
+.animated-panels:dir(rtl) [data-open] ~ .animated-tab-panel {
+  translate: -100%;
+}
+
+/* Chrome and Edge before 120 drop the `:dir()` rules; they read the nearest direction from the
+ * `--dir-fallback` property tokens.css sets on every `dir` attribute. A panel's container is
+ * `.animated-panels`, so the query reads the panels' direction. */
+@supports not selector(:dir(rtl)) {
+  @container style(--dir-fallback: rtl) {
+    .animated-panels:has(> [data-was-open]) > .animated-tab-panel:not([dir='ltr']) {
+      translate: 100%;
+    }
+
+    .animated-panels [data-was-open] ~ .animated-tab-panel:not([dir='ltr']),
+    .animated-panels [data-open] ~ .animated-tab-panel:not([dir='ltr']) {
+      translate: -100%;
+    }
+  }
+}

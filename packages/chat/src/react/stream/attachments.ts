@@ -1,0 +1,128 @@
+import { useSetAtom } from 'jotai';
+import type { EventSubmission, TAttachment, TFile } from 'librechat-data-provider';
+import { replaceSearchSnapshot } from '../../core/attachments';
+import { messageAttachmentsMapAtom } from './atoms';
+
+/**
+ * Applies one streamed attachment event. `replayed` marks one that a resumed stream sends again,
+ * which this client may already hold from before its connection dropped.
+ */
+export type AttachmentHandler = (event: {
+  data: TAttachment;
+  submission: EventSubmission;
+  replayed?: boolean;
+}) => void;
+
+/**
+ * Collects attachments that arrive while a message streams, by message id, ahead of the saved
+ * copy. `onAttachment` lets the host update its own caches (file lists, memories, previews) for
+ * each event before it is merged, and tells it when the event is a replay.
+ */
+export function useAttachmentHandler(
+  onAttachment?: (attachment: TAttachment, replayed?: boolean) => void,
+): AttachmentHandler {
+  const setAttachmentsMap = useSetAtom(messageAttachmentsMapAtom);
+
+  return ({ data, replayed }) => {
+    const { messageId } = data;
+
+    onAttachment?.(data, replayed);
+
+    setAttachmentsMap((prevMap) => {
+      const messageAttachments =
+        (prevMap as Record<string, TAttachment[] | undefined>)[messageId] || [];
+      /* Upsert by `file_id` (falling back to `filepath` for keyed entries
+       * without one, e.g. code download fallbacks a background poll
+       * re-emits), SCOPED by toolCallId: sibling code calls can share a
+       * claimed file_id for the same filename, and each card anchors its
+       * own attachment. The deferred-preview flow emits the same
+       * attachment twice: first with `status: 'pending'` and `text:
+       * null`, then again with `status: 'ready'` (and text/textFormat) or
+       * `'failed'` (with previewError). The second event must merge over
+       * the first in place; appending would render the artifact card
+       * twice, once stuck pending and once resolved. Attachments with no
+       * file key (lightweight types like web_search / file_search
+       * citations) keep the legacy append behavior. */
+      const fileKeyOf = (a: TAttachment): string | undefined => {
+        const { file_id, filepath } = a as Partial<TFile>;
+        return file_id ?? filepath;
+      };
+      const agentIdOf = (a: TAttachment): string | undefined => (a as { agentId?: string }).agentId;
+      const upsertKey = fileKeyOf(data);
+      const incomingToolCallId = (data as { toolCallId?: string }).toolCallId;
+      const incomingAgentId = agentIdOf(data);
+      if (upsertKey) {
+        /** A missing toolCallId on either side is a wildcard (deferred-preview
+         *  updates emit bare `{file_id, status}` payloads); only DISTINCT
+         *  toolCallIds keep entries separate: sibling code calls can share a
+         *  claimed file_id and each card anchors its own attachment. The same
+         *  wildcard applies to agentId: handoff agents can repeat provider
+         *  tool ids (`call_0`) AND share a claimed file_id, so distinct
+         *  non-null agentIds must stay separate entries or the second agent's
+         *  event would merge over (and re-badge) the first's. */
+        const existingIndex = messageAttachments.findIndex((a) => {
+          if (fileKeyOf(a) !== upsertKey) {
+            return false;
+          }
+          const existingToolCallId = (a as { toolCallId?: string }).toolCallId;
+          if (
+            existingToolCallId != null &&
+            incomingToolCallId != null &&
+            existingToolCallId !== incomingToolCallId
+          ) {
+            return false;
+          }
+          const existingAgentId = agentIdOf(a);
+          return (
+            existingAgentId == null ||
+            incomingAgentId == null ||
+            existingAgentId === incomingAgentId
+          );
+        });
+        if (existingIndex > -1) {
+          const existing = messageAttachments[existingIndex] as Partial<TFile>;
+          const incoming = data as Partial<TFile>;
+          const next = { ...existing, ...data } as TAttachment;
+          /* Don't let a phase-1 replay (finalHandler iterates
+           * `responseMessage.attachments`, which is the immediate-persist
+           * snapshot at status:pending) regress a record a deferred
+           * update has already moved to ready/failed. Pin the terminal
+           * lifecycle fields when the merge would downgrade. */
+          if (
+            (existing.status === 'ready' || existing.status === 'failed') &&
+            incoming.status === 'pending'
+          ) {
+            (next as Partial<TFile>).status = existing.status;
+            (next as Partial<TFile>).text = existing.text;
+            (next as Partial<TFile>).textFormat = existing.textFormat;
+            (next as Partial<TFile>).previewError = existing.previewError;
+          }
+          const merged = [...messageAttachments];
+          merged[existingIndex] = next;
+          return { ...prevMap, [messageId]: merged };
+        }
+      }
+      const replaced = replaceSearchSnapshot(messageAttachments, data);
+      if (replaced) {
+        return { ...prevMap, [messageId]: replaced };
+      }
+      /** A replay of a result with no key of its own repeats the held one exactly. */
+      if (replayed) {
+        const serialized = JSON.stringify(data);
+        const held = messageAttachments.some(
+          (a) =>
+            a.type === data.type &&
+            a.toolCallId === data.toolCallId &&
+            JSON.stringify(a) === serialized,
+        );
+        if (held) {
+          return prevMap;
+        }
+      }
+      return {
+        ...prevMap,
+        [messageId]: [...messageAttachments, data],
+      };
+    });
+  };
+}

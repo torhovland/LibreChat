@@ -1,0 +1,475 @@
+import { useId, useState, useMemo, useCallback } from 'react';
+import { Wrench, Plus } from 'lucide-react';
+import { useFormContext, useWatch } from 'react-hook-form';
+import {
+  EmptyState,
+  InfoHoverCard,
+  OGDialog,
+  OGDialogTemplate,
+  useToastContext,
+} from '@librechat/client';
+import {
+  PermissionTypes,
+  Permissions,
+  SkillsScope,
+  AgentCapabilities,
+  resolveAgentSkillsScope,
+  removeCodeExecutionCaller,
+} from 'librechat-data-provider';
+import type { TPlugin } from 'librechat-data-provider';
+import type { CapabilityFileCounts } from './items/capabilities';
+import type { AgentItem, BuiltinItem } from './items/types';
+import type { AgentForm } from '~/common';
+import {
+  useAgentFileEntries,
+  useAgentItems,
+  useResolvedSkills,
+  useUninstallToolCredentials,
+} from './hooks';
+import { useSkillsInfiniteQuery, useDeleteAgentAction } from '~/data-provider';
+import { setSubagentsEnabled, removeHandoffs } from './items/orchestration';
+import { AddButton, RowHead } from '~/components/Workspace/Page/Section';
+import { compareMCPServerNames } from '~/components/MCP/mcpServerUtils';
+import { useWorkspace } from '~/components/Workspace/presentation';
+import { requiresFileManagerRemoval } from './items/capabilities';
+import { getMemoryChoice, getMemoryLabel } from './items/memory';
+import { useRemoveMCPTool, useVisibleTools } from '~/hooks/MCP';
+import ToolsMarketplaceDialog from './ToolsMarketplaceDialog';
+import { KIND_ORDER, mcpAllToken } from './items/selectors';
+import { computeToggleAction } from './items/mutations';
+import { useLocalize, useHasAccess } from '~/hooks';
+import { useAgentPanelContext } from '~/Providers';
+import ItemDialog from './ItemDialog/ItemDialog';
+import { isEphemeralAgent } from '~/common';
+import SkillsSection from './SkillsSection';
+import SkillsDialog from './SkillsDialog';
+import ToolRow from './ToolRow';
+
+interface Props {
+  agentId: string;
+}
+
+const isMemoryItem = (item: AgentItem): item is BuiltinItem =>
+  item.kind === 'builtin' && item.id === AgentCapabilities.memory;
+
+export default function ToolsSection({ agentId }: Props) {
+  const localize = useLocalize();
+  const { showToast } = useToastContext();
+  const [open, setOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [dialogItem, setDialogItem] = useState<AgentItem | null>(null);
+  const [pendingActionRemoval, setPendingActionRemoval] = useState<string | null>(null);
+  const [pendingMcpRemoval, setPendingMcpRemoval] = useState<string | null>(null);
+
+  const { control, getValues, setValue } = useFormContext<AgentForm>();
+  const { agentsConfig, regularTools, mcpServersMap } = useAgentPanelContext();
+  const mcpServerNames = useMemo(() => Array.from(mcpServersMap?.keys() ?? []), [mcpServersMap]);
+  const { removeTool: removeMCPTool } = useRemoveMCPTool({ serverNames: mcpServerNames });
+  const deleteAgentAction = useDeleteAgentAction({
+    onSuccess: () => {
+      showToast({
+        message: localize('com_ui_delete_action_success'),
+        status: 'success',
+      });
+    },
+    onError: (error) => {
+      showToast({
+        message: (error as Error).message || localize('com_ui_delete_action_error'),
+        status: 'error',
+      });
+    },
+  });
+
+  const hasSkillsAccess = useHasAccess({
+    permissionType: PermissionTypes.SKILLS,
+    permission: Permissions.USE,
+  });
+  const skillsEnabled = useMemo(
+    () => agentsConfig?.capabilities?.includes(AgentCapabilities.skills) ?? false,
+    [agentsConfig],
+  );
+  const showSkills = hasSkillsAccess && skillsEnabled;
+  /** The same infinite query the section and the picker use, so all three
+   *  consumers share one cache entry and one request. A plain list query hits
+   *  the same endpoint under a different key, which React Query cannot
+   *  deduplicate: the first page would be fetched twice. Only the first page
+   *  is needed here, and pagination stays driven by whoever opens a list. */
+  const { data: skillsData } = useSkillsInfiniteQuery({ limit: 100 }, { enabled: showSkills });
+  /** `undefined` until the first page lands: `useResolvedSkills` treats it as
+   *  "not loaded yet" and skips its per-id fallback lookups. */
+  const skillSummaries = useMemo(
+    () => (skillsData ? skillsData.pages.flatMap((page) => page.skills) : undefined),
+    [skillsData],
+  );
+  const skillsValue = useWatch({ control, name: 'skills' });
+  const skillsEnabledValue = useWatch({ control, name: 'skills_enabled' });
+  const skillsScopeValue = useWatch({ control, name: 'skills_scope' });
+  /** Only Selected renders allowlist rows, so the per-id fallback lookups are
+   *  worth issuing only there. An All-scoped agent keeps its previous picks,
+   *  which would otherwise cost one request per retained id on every view. */
+  const skillsMode = resolveAgentSkillsScope(skillsValue, skillsEnabledValue, skillsScopeValue);
+  const resolvedSkills = useResolvedSkills(skillSummaries, skillsMode === SkillsScope.selected);
+
+  const uninstallToolCredentials = useUninstallToolCredentials();
+
+  const { catalog, selected, tools } = useAgentItems({
+    agentId,
+    skills: resolvedSkills,
+    skillsPermission: showSkills,
+  });
+
+  const { knowledgeFiles, codeFiles } = useAgentFileEntries();
+  const fileCounts: CapabilityFileCounts = useMemo(
+    () => ({ knowledge_files: knowledgeFiles.length, code_files: codeFiles.length }),
+    [knowledgeFiles, codeFiles],
+  );
+
+  const opensFileManagerOnRemove = useCallback(
+    (item: AgentItem): boolean =>
+      item.kind === 'builtin' && requiresFileManagerRemoval(item.id, fileCounts),
+    [fileCounts],
+  );
+
+  const handleQuickRemove = useCallback(
+    (item: AgentItem) => {
+      if (opensFileManagerOnRemove(item)) {
+        setDialogItem(item);
+        return;
+      }
+      const patch = computeToggleAction(item, { selected: true });
+      switch (patch.type) {
+        case 'configure':
+          setDialogItem(item);
+          break;
+        case 'subagents':
+          setValue(
+            'subagents',
+            setSubagentsEnabled(getValues('subagents'), patch.enabled, agentsConfig?.capabilities),
+            { shouldDirty: true },
+          );
+          break;
+        case 'graphs-remove':
+          setValue(
+            'subagents',
+            { ...getValues('subagents'), graphsEnabled: false },
+            { shouldDirty: true },
+          );
+          break;
+        case 'handoffs-remove':
+          setValue('edges', removeHandoffs(getValues('edges')), { shouldDirty: true });
+          break;
+        case 'builtin':
+          setValue(patch.field as keyof AgentForm, patch.value as never, { shouldDirty: true });
+          if (patch.field === AgentCapabilities.execute_code && patch.value === false) {
+            setValue('tool_options', removeCodeExecutionCaller(getValues('tool_options')), {
+              shouldDirty: true,
+            });
+          }
+          break;
+        case 'tool-remove': {
+          const current = (getValues('tools') ?? []) as string[];
+          setValue(
+            'tools',
+            current.filter((t) => t !== patch.id),
+            { shouldDirty: true },
+          );
+          uninstallToolCredentials(patch.id);
+          break;
+        }
+        case 'skill-remove': {
+          /** The mode is explicit, so emptying the allowlist stays in
+           *  `selected` rather than silently disabling skills. */
+          const current = (getValues('skills') ?? []) as string[];
+          setValue(
+            'skills',
+            current.filter((s) => s !== patch.id),
+            { shouldDirty: true },
+          );
+          break;
+        }
+        case 'mcp-remove':
+          setPendingMcpRemoval(patch.serverName);
+          break;
+        case 'action-remove':
+          setPendingActionRemoval(patch.actionId);
+          break;
+        default:
+          break;
+      }
+    },
+    [
+      getValues,
+      setValue,
+      uninstallToolCredentials,
+      opensFileManagerOnRemove,
+      agentsConfig?.capabilities,
+    ],
+  );
+
+  const confirmMcpRemoval = useCallback(() => {
+    if (pendingMcpRemoval == null) {
+      return;
+    }
+    removeMCPTool(pendingMcpRemoval);
+    setPendingMcpRemoval(null);
+  }, [pendingMcpRemoval, removeMCPTool]);
+
+  const confirmActionRemoval = useCallback(() => {
+    if (pendingActionRemoval == null) {
+      return;
+    }
+    if (isEphemeralAgent(agentId)) {
+      showToast({
+        message: localize('com_agents_no_agent_id_error'),
+        status: 'error',
+      });
+      setPendingActionRemoval(null);
+      return;
+    }
+    deleteAgentAction.mutate({ action_id: pendingActionRemoval, agent_id: agentId });
+    setPendingActionRemoval(null);
+  }, [pendingActionRemoval, agentId, deleteAgentAction, showToast, localize]);
+
+  const { mcpServerNames: attachedMcpServers } = useVisibleTools(
+    tools,
+    regularTools ?? undefined,
+    mcpServersMap ?? new Map(),
+  );
+
+  /** The attachable catalog omits consume-only servers, but their persisted
+   * tools still run through shared agents. Show every attached server absent
+   * from the selected catalog, retaining live metadata when available. */
+  const unlistedMcpItems = useMemo<AgentItem[]>(() => {
+    const listed = new Set(selected.filter((item) => item.kind === 'mcp').map((item) => item.id));
+    return attachedMcpServers
+      .filter((name) => !listed.has(name))
+      .map((name) => {
+        const server = mcpServersMap?.get(name);
+        return {
+          kind: 'mcp',
+          id: name,
+          name: server?.metadata?.name || name,
+          description: server?.metadata?.description ?? '',
+          iconKey: 'mcp',
+          status: server?.isConfigured ? undefined : 'needs_setup',
+          toolCount: 0,
+          server: server ?? {
+            serverName: name,
+            tools: [],
+            isConfigured: false,
+            isConnected: false,
+            metadata: { name, pluginKey: name, description: '' } as TPlugin,
+          },
+        };
+      });
+  }, [attachedMcpServers, mcpServersMap, selected]);
+
+  const memoryTool = useWatch({ control, name: 'memory' });
+  const memoryAccess = useWatch({ control, name: 'memory_access' });
+  /** Listed whatever the choice is: an agent without the memory tool can still read memories. */
+  const listed = useMemo(() => {
+    const memory = catalog.find(isMemoryItem);
+    if (!memory) {
+      return selected;
+    }
+    const choice = getMemoryChoice({ memory: memoryTool, memory_access: memoryAccess });
+    const item: BuiltinItem = { ...memory, detail: getMemoryLabel(choice) };
+    return [...selected.filter((entry) => !isMemoryItem(entry)), item];
+  }, [catalog, selected, memoryTool, memoryAccess]);
+
+  /** MCP rows show how many of the server's tools are enabled for this agent, not
+   * the total the server exposes, so the count reflects what the agent can use. */
+  const toolItems = useMemo(() => {
+    const enabled = new Set(tools);
+    const sortsServers = unlistedMcpItems.length > 0;
+    const combined = [...listed, ...unlistedMcpItems].sort((a, b) => {
+      const kindDiff = KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind);
+      if (kindDiff !== 0) {
+        return kindDiff;
+      }
+      if (sortsServers && a.kind === 'mcp' && b.kind === 'mcp') {
+        return compareMCPServerNames(a.name, a.id, b.name, b.id);
+      }
+      return 0;
+    });
+    return combined
+      .filter((item) => item.kind !== 'skill')
+      .map((item) =>
+        item.kind === 'mcp'
+          ? {
+              ...item,
+              toolCount: enabled.has(mcpAllToken(item.id))
+                ? (item.server.tools ?? []).length
+                : (item.server.tools ?? []).filter((t) => enabled.has(t.tool_id)).length,
+            }
+          : item,
+      );
+  }, [listed, unlistedMcpItems, tools]);
+  const skillItems = useMemo(() => selected.filter((item) => item.kind === 'skill'), [selected]);
+
+  return (
+    <>
+      <SelectedSection
+        title={localize('com_ui_tools_section_title')}
+        addLabel={localize('com_ui_add_tools')}
+        emptyLabel={localize('com_ui_tools_empty')}
+        emptyHint={localize('com_ui_tools_empty_hint')}
+        items={toolItems}
+        onAdd={() => setOpen(true)}
+        onInfo={setDialogItem}
+        onRemove={handleQuickRemove}
+      />
+      {showSkills && (
+        <SkillsSection
+          items={skillItems}
+          onAdd={() => setSkillsOpen(true)}
+          onInfo={setDialogItem}
+          onRemove={handleQuickRemove}
+        />
+      )}
+      {open && <ToolsMarketplaceDialog open={open} onOpenChange={setOpen} agentId={agentId} />}
+      {skillsOpen && (
+        <SkillsDialog open={skillsOpen} onOpenChange={setSkillsOpen} agentId={agentId} />
+      )}
+      <ItemDialog item={dialogItem} agentId={agentId} onClose={() => setDialogItem(null)} />
+      <OGDialog
+        open={pendingActionRemoval != null}
+        onOpenChange={(value) => {
+          if (!value) {
+            setPendingActionRemoval(null);
+          }
+        }}
+      >
+        <OGDialogTemplate
+          showCloseButton={false}
+          title={localize('com_ui_delete_action')}
+          className="max-w-[28.125rem]"
+          main={
+            <p className="text-text-primary text-start text-sm font-medium">
+              {localize('com_ui_delete_action_confirm')}
+            </p>
+          }
+          selection={{
+            selectHandler: confirmActionRemoval,
+            selectClasses:
+              'bg-surface-destructive hover:bg-surface-destructive-hover transition-colors duration-200 text-text-on-status',
+            selectText: localize('com_ui_delete'),
+          }}
+        />
+      </OGDialog>
+      <OGDialog
+        open={pendingMcpRemoval != null}
+        onOpenChange={(value) => {
+          if (!value) {
+            setPendingMcpRemoval(null);
+          }
+        }}
+      >
+        <OGDialogTemplate
+          showCloseButton={false}
+          title={localize('com_ui_delete_tool')}
+          className="max-w-[28.125rem]"
+          main={
+            <p className="text-text-primary text-start text-sm font-medium">
+              {localize('com_ui_delete_tool_confirm')}
+            </p>
+          }
+          selection={{
+            selectHandler: confirmMcpRemoval,
+            selectClasses:
+              'bg-surface-destructive hover:bg-surface-destructive-hover transition-colors duration-200 text-text-on-status',
+            selectText: localize('com_ui_delete'),
+          }}
+        />
+      </OGDialog>
+    </>
+  );
+}
+
+interface SelectedSectionProps {
+  title: string;
+  addLabel: string;
+  emptyLabel: string;
+  emptyHint: string;
+  items: AgentItem[];
+  onAdd: () => void;
+  onInfo: (item: AgentItem) => void;
+  onRemove: (item: AgentItem) => void;
+}
+
+function SelectedSection({
+  title,
+  addLabel,
+  emptyLabel,
+  emptyHint,
+  items,
+  onAdd,
+  onInfo,
+  onRemove,
+}: SelectedSectionProps) {
+  const localize = useLocalize();
+  const workspace = useWorkspace();
+  const headingId = useId();
+  if (workspace) {
+    /* A page row: the label, a line about it while it is empty, and Add at the end. */
+    return (
+      <div className="flex flex-col pb-2">
+        <RowHead label={title} info={emptyHint}>
+          <AddButton label={addLabel} onClick={onAdd} />
+        </RowHead>
+        {items.length > 0 && (
+          <ul className="-mx-2 flex flex-col">
+            {items.map((item) => (
+              <li key={`${item.kind}:${item.id}`}>
+                <ToolRow
+                  item={item}
+                  onInfo={onInfo}
+                  onRemove={isMemoryItem(item) ? undefined : onRemove}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
+  return (
+    <section aria-labelledby={headingId} className="mb-3 flex flex-col">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h3
+            id={headingId}
+            className="text-text-secondary text-2xs truncate font-medium tracking-wide uppercase"
+          >
+            {title}
+          </h3>
+          <InfoHoverCard text={emptyHint} />
+        </div>
+        <button
+          type="button"
+          onClick={onAdd}
+          aria-label={addLabel}
+          className="text-text-secondary hover:bg-surface-secondary hover:text-text-primary focus-visible:ring-ring-primary inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition focus:outline-hidden focus-visible:ring-2"
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+          {localize('com_ui_add')}
+        </button>
+      </div>
+      {items.length === 0 ? (
+        <EmptyState icon={Wrench} title={emptyLabel} />
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {items.map((item) => (
+            <li key={`${item.kind}:${item.id}`}>
+              <ToolRow
+                item={item}
+                onInfo={onInfo}
+                onRemove={isMemoryItem(item) ? undefined : onRemove}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

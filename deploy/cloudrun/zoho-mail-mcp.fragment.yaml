@@ -1,0 +1,19 @@
+# Append this top-level block to the production librechat.yaml (the
+# `librechat-yaml` secret). Do not add it under `interface:`.
+mcpServers:
+  zoho-mail:
+    type: stdio
+    command: node
+    args:
+      - /app/mcp/zoho-mail/src/index.js
+    env:
+      ZOHO_CLIENT_ID: "${ZOHO_CLIENT_ID}"
+      ZOHO_CLIENT_SECRET: "${ZOHO_CLIENT_SECRET}"
+      ZOHO_REFRESH_TOKEN: "${ZOHO_REFRESH_TOKEN}"
+      ZOHO_DATA_CENTER: "${ZOHO_DATA_CENTER}"
+      # Attachments are written to the GCS-backed uploads mount so they
+      # survive a cold start. Optional; remove to use the container's HOME.
+      ZOHO_DOWNLOAD_DIR: /app/uploads/zoho-mail-attachments
+      # Token cache location (created in the image).
+      CLAUDE_PLUGIN_DATA: /app/mcp/zoho-mail/data
+    timeout: 120000
