@@ -1,0 +1,285 @@
+const express = require('express');
+const { nanoid } = require('nanoid');
+const { logger } = require('@librechat/data-schemas');
+const {
+  generateCheckAccess,
+  getAgentActionWriteStatus,
+  planActionSaveForRequest,
+  deleteActionForRequest,
+  listEditableAttachedActions,
+  legacyActionDomainEncode,
+  checkActionOAuthForRequest,
+  ACTION_CREDENTIAL_REFRESH_MESSAGE,
+  parseActionSaveBody,
+  persistAgentAction,
+  blockFilteredActionProjection,
+  decryptActionMetadata,
+} = require('@librechat/api');
+const {
+  Permissions,
+  ResourceType,
+  PermissionBits,
+  PermissionTypes,
+  removeNullishValues,
+} = require('librechat-data-provider');
+const { encryptMetadata, domainParser } = require('~/server/services/ActionService');
+const { findAccessibleResources } = require('~/server/services/PermissionService');
+const { attachOwnerContacts } = require('~/server/services/Agents/ownerContact');
+const { instructionsPromptAccess } = require('~/server/services/Agents/instructionsPrompt');
+const db = require('~/models');
+const { canAccessAgentResource } = require('~/server/middleware');
+
+const router = express.Router();
+
+const checkAgentCreate = generateCheckAccess({
+  permissionType: PermissionTypes.AGENTS,
+  permissions: [Permissions.USE, Permissions.CREATE],
+  getRoleByName: db.getRoleByName,
+});
+
+/**
+ * Retrieves all user's actions
+ * @route GET /actions/
+ * @param {string} req.params.id - Assistant identifier.
+ * @returns {Action[]} 200 - success response - application/json
+ */
+router.get('/', async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const editableAgentObjectIds = await findAccessibleResources({
+      userId,
+      role: req.user.role,
+      resourceType: ResourceType.AGENT,
+      requiredPermissions: PermissionBits.EDIT,
+    });
+
+    const actions = await listEditableAttachedActions(editableAgentObjectIds, db);
+
+    for (const action of actions) {
+      if (blockFilteredActionProjection(req.config?.filters, res, action)) {
+        return;
+      }
+    }
+
+    res.json(actions);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * Adds or updates actions for a specific agent.
+ * @route POST /actions/:agent_id
+ * @param {string} req.params.agent_id - The ID of the agent.
+ * @param {FunctionTool[]} req.body.functions - The functions to be added or updated.
+ * @param {string} [req.body.action_id] - Optional ID for the action.
+ * @param {ActionMetadata} req.body.metadata - Metadata for the action.
+ * @returns {Object} 200 - success response - application/json
+ */
+router.post(
+  '/:agent_id',
+  canAccessAgentResource({
+    requiredPermission: PermissionBits.EDIT,
+    resourceIdParam: 'agent_id',
+  }),
+  checkAgentCreate,
+  async (req, res) => {
+    try {
+      const { agent_id } = req.params;
+
+      const body = parseActionSaveBody(req.body);
+      if (!body.ok) {
+        return res.status(400).json({ message: body.error.message });
+      }
+      const { functions, action_id: _action_id, metadata: _metadata } = body.value;
+
+      if (
+        blockFilteredActionProjection(req.config?.filters, res, {
+          functions,
+          metadata: _metadata,
+        })
+      ) {
+        return;
+      }
+
+      const metadata = await encryptMetadata(removeNullishValues(_metadata, true));
+      const appConfig = req.config;
+
+      const encodedDomain = await domainParser(metadata.domain);
+
+      if (!encodedDomain) {
+        return res.status(400).json({ message: 'No domain provided' });
+      }
+
+      const legacyDomain = legacyActionDomainEncode(metadata.domain);
+
+      const requestedActionId = _action_id;
+      const initialPromises = [];
+
+      // Permissions already validated by middleware - load agent directly
+      initialPromises.push(db.getAgent({ id: agent_id }));
+      if (requestedActionId) {
+        initialPromises.push(
+          db.getActions({ actionId: requestedActionId }, true, { primary: true }),
+        );
+      }
+
+      /** @type {[Agent, [Action|undefined]]} */
+      const [agent, actions_result] = await Promise.all(initialPromises);
+      if (!agent) {
+        return res.status(404).json({ message: 'Agent not found for adding action' });
+      }
+
+      const storedAction = actions_result?.[0];
+      if (storedAction) {
+        if (storedAction.agent_id !== agent_id) {
+          return res.status(403).json({ message: 'Action does not belong to this agent' });
+        }
+      }
+
+      const { actions: agentActions = [], tools: agentTools = [], author: agent_author } = agent;
+      const plannedUpdate = await planActionSaveForRequest(
+        {
+          agentId: agent_id,
+          requestedActionId,
+          storedAction,
+          agentActions,
+          agentTools,
+          incomingFunctions: functions,
+          incomingMetadata: metadata,
+          encodedDomain,
+          legacyDomain,
+          previousLegacyDomain: legacyActionDomainEncode(storedAction?.metadata?.domain),
+          createId: nanoid,
+        },
+        appConfig,
+        res,
+        { getActions: db.getActions },
+      );
+      if (!plannedUpdate) return;
+      const action_id = plannedUpdate.actionId;
+
+      if (
+        blockFilteredActionProjection(req.config?.filters, res, {
+          functions: plannedUpdate.tools.map((name) => ({ function: { name } })),
+          metadata: await decryptActionMetadata(plannedUpdate.metadata),
+        })
+      ) {
+        return;
+      }
+
+      if (plannedUpdate.requiresCredentialRefresh) {
+        return res.status(400).json({
+          message: ACTION_CREDENTIAL_REFRESH_MESSAGE,
+        });
+      }
+
+      if (!(await checkActionOAuthForRequest(plannedUpdate.metadata.auth, appConfig, res))) return;
+
+      // Only update user field for new actions
+      const record = { metadata: plannedUpdate.metadata, agent_id };
+      if (plannedUpdate.isNew) {
+        // For new actions, use the agent owner's user ID
+        record.user = agent_author || req.user.id;
+      }
+
+      const { agent: updatedAgent, action: updatedAction } = await persistAgentAction(
+        {
+          agentId: agent_id,
+          userId: req.user.id,
+          actionId: action_id,
+          isNew: plannedUpdate.isNew,
+          deleteSignIns: plannedUpdate.deleteOAuthTokens,
+          next: { tools: plannedUpdate.tools, actions: plannedUpdate.actions },
+          previous: { tools: agentTools, actions: agentActions },
+          record,
+        },
+        {
+          updateAgent: db.updateAgent,
+          updateAction: db.updateAction,
+          deleteAction: db.deleteAction,
+          deleteTokens: db.deleteTokens,
+        },
+      );
+      await attachOwnerContacts([updatedAgent]);
+
+      const sensitiveFields = ['api_key', 'oauth_client_id', 'oauth_client_secret'];
+      for (let field of sensitiveFields) {
+        if (updatedAction.metadata[field]) {
+          delete updatedAction.metadata[field];
+        }
+      }
+
+      /** `updatedAgent` is the same EDIT-scoped, `versions[]`-carrying shape returned by
+       *  `controllers/agents/v1.js`'s write handlers, and the client writes this response
+       *  into the expanded agent cache — an unrelated action edit must not leak a link the
+       *  caller cannot VIEW. */
+      const presentedAgent = await instructionsPromptAccess.presentForEditor({
+        user: req.user,
+        agent: updatedAgent,
+      });
+
+      res.json([presentedAgent, updatedAction]);
+    } catch (error) {
+      const message = 'Trouble updating the Agent Action';
+      logger.error(message, error);
+      res.status(getAgentActionWriteStatus(error)).json({ message });
+    }
+  },
+);
+
+/**
+ * Deletes an action for a specific agent.
+ * @route DELETE /actions/:agent_id/:action_id
+ * @param {string} req.params.agent_id - The ID of the agent.
+ * @param {string} req.params.action_id - The ID of the action to delete.
+ * @returns {Object} 200 - success response - application/json
+ */
+router.delete(
+  '/:agent_id/:action_id',
+  canAccessAgentResource({
+    requiredPermission: PermissionBits.EDIT,
+    resourceIdParam: 'agent_id',
+  }),
+  checkAgentCreate,
+  async (req, res) => {
+    try {
+      const { agent_id, action_id } = req.params;
+
+      // Permissions already validated by middleware - load agent directly
+      const agent = await db.getAgent({ id: agent_id });
+      if (!agent) {
+        return res.status(404).json({ message: 'Agent not found for deleting action' });
+      }
+
+      const deleted = await deleteActionForRequest(
+        {
+          agentId: agent_id,
+          actionId: action_id,
+          actions: agent.actions ?? [],
+          tools: agent.tools ?? [],
+          userId: req.user.id,
+        },
+        {
+          updateAgent: db.updateAgent,
+          getActions: db.getActions,
+          deleteAction: db.deleteAction,
+          deleteTokens: db.deleteTokens,
+        },
+      );
+      if (deleted === 'missing') {
+        logger.warn('[Agent Action Delete] No matching action document found', {
+          action_id,
+          agent_id,
+        });
+      }
+      res.status(200).json({ message: 'Action deleted successfully' });
+    } catch (error) {
+      const message = 'Trouble deleting the Agent Action';
+      logger.error(message, error);
+      res.status(getAgentActionWriteStatus(error)).json({ message });
+    }
+  },
+);
+
+module.exports = router;

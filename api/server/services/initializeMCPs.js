@@ -1,0 +1,161 @@
+const mongoose = require('mongoose');
+const { logger } = require('@librechat/data-schemas');
+const { resolveMCPAppsPolicy } = require('librechat-data-provider');
+const {
+  publishAppTools,
+  agentSigningKeys,
+  registerShutdownTask,
+  setMCPToolsChangedHandler,
+  getDeploymentPluginMcpServers,
+  mergePluginServers,
+  setMCPToolsChangedGenerationHandler,
+  setMCPToolsChangedGenerationRenewalHandler,
+  setMCPToolsChangedRevisionHandler,
+  createMCPAppBindingCodec,
+  createMCPPolicyResolver,
+  reportStoredMCPTombstones,
+  startAuthorizationRetries,
+} = require('@librechat/api');
+const { syncStaticTools, mergeAppTools, getAppConfig, invalidateCachedTools } = require('./Config');
+const { startMCPAuthorizationFenceRetryWorker } = require('./MCPAuthorizationFenceRetry');
+const {
+  getMCPToolsCacheGeneration,
+  renewMCPToolsCacheGeneration,
+  getNextAppToolsPublicationRevision,
+  updateMCPServerTools,
+} = require('./Config/mcp');
+const { createMCPManager, getMCPServersRegistry, createMCPServersRegistry } = require('~/config');
+const db = require('~/models');
+
+/**
+ * Refreshes one server's tools after it reported `notifications/tools/list_changed`.
+ *
+ * A server that builds tools at runtime is the case this exists for: without it the tool list
+ * stayed frozen at connection time and only a restart picked up the change (#7117). The list is
+ * re-fetched from the live connection and written over that server's cache entry, so tools that
+ * disappeared stop being advertised too.
+ */
+async function refreshChangedServerTools({
+  serverName,
+  userId,
+  tools,
+  serverConfig,
+  publicationGeneration,
+  publicationRevision,
+  capabilityProfile,
+}) {
+  await updateMCPServerTools({
+    userId,
+    serverName,
+    tools,
+    serverConfig,
+    ...(publicationGeneration && { publicationGeneration }),
+    ...(publicationRevision && { publicationRevision }),
+    capabilityProfile,
+  });
+  const toolCount = tools.length;
+  logger.info(
+    `[MCP][${serverName}] Tool list changed; refreshed ${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}${userId ? ` for user ${userId}` : ''}`,
+  );
+}
+
+/** The configured servers with those of the installed Agent Plugins added. */
+function withPluginServers(configured) {
+  const { servers, skipped } = mergePluginServers(configured, getDeploymentPluginMcpServers());
+  for (const name of skipped) {
+    logger.warn(
+      `[MCP] Plugin server "${name}" conflicts with a configured server and was skipped.`,
+    );
+  }
+  return servers;
+}
+
+/**
+ * Initialize MCP servers
+ * @param {{ sealed?: boolean, programs?: import('@librechat/api').HostPrograms }} [options] `sealed` for a process that cannot open stored credentials,
+ *   `programs` for one whose `stdio` servers run elsewhere
+ */
+async function initializeMCPs({ sealed, programs } = {}) {
+  const appConfig = await getAppConfig({ baseOnly: true });
+  const mcpServers = withPluginServers(appConfig.mcpConfig);
+
+  try {
+    createMCPServersRegistry(
+      mongoose,
+      appConfig?.mcpSettings?.allowedDomains,
+      appConfig?.mcpSettings?.allowedAddresses,
+      createMCPPolicyResolver(getAppConfig),
+      resolveMCPAppsPolicy(
+        appConfig?.mcpSettings?.apps,
+        undefined,
+        appConfig?.mcpAppSandbox?.maxPersistedAppBytes,
+        appConfig?.mcpAppSandbox?.maxAdmissionRequestsPerMinute,
+        appConfig?.mcpAppSandbox?.url,
+        appConfig?.mcpAppSandbox?.maxActiveViews,
+        appConfig?.mcpAppSandbox?.maxActionPreviewChars,
+        appConfig?.mcpAppSandbox?.operationLimits,
+      ),
+      sealed,
+      programs?.start,
+    );
+  } catch (error) {
+    logger.error('[MCP] Failed to initialize MCPServersRegistry:', error);
+    throw error;
+  }
+
+  /** Runs alongside the connections below. It never rejects, so a failed start leaves no unhandled rejection. */
+  const tombstoneReport = reportStoredMCPTombstones(
+    (fieldPath) => db.listConfigTombstones(fieldPath),
+    appConfig?.mcpConfig,
+  );
+
+  try {
+    const mcpManager = await createMCPManager(mcpServers || {}, {
+      catalogRecoveryMaxStateEntries: appConfig?.mcpSettings?.catalogRecovery?.maxStateEntries,
+      catalogRecoveryMaxDetachedDiscoveries:
+        appConfig?.mcpSettings?.catalogRecovery?.maxDetachedDiscoveries,
+      appBindingCodec: createMCPAppBindingCodec(
+        ...agentSigningKeys(process.env, 'mcp-app-binding'),
+      ),
+    });
+    startAuthorizationRetries({
+      sealed,
+      config: appConfig,
+      start: startMCPAuthorizationFenceRetryWorker,
+      invalidate: invalidateCachedTools,
+    });
+    setMCPToolsChangedHandler(refreshChangedServerTools);
+    setMCPToolsChangedGenerationHandler(getMCPToolsCacheGeneration);
+    setMCPToolsChangedGenerationRenewalHandler(renewMCPToolsCacheGeneration);
+    setMCPToolsChangedRevisionHandler(({ serverName, configGeneration }) =>
+      getNextAppToolsPublicationRevision(serverName, configGeneration),
+    );
+    registerShutdownTask('MCP app connections', () => mcpManager.disconnectAppServers());
+
+    if (mcpServers && Object.keys(mcpServers).length > 0) {
+      const mcpTools = await publishAppTools({
+        programs,
+        servers: mcpServers,
+        manager: mcpManager,
+        registry: getMCPServersRegistry,
+        merge: (tools) => mergeAppTools(tools, appConfig.availableTools || {}),
+      });
+      const serverCount = Object.keys(mcpServers).length;
+      const toolCount = Object.keys(mcpTools).length;
+      logger.info(
+        `[MCP] Initialized with ${serverCount} configured ${serverCount === 1 ? 'server' : 'servers'} and ${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}.`,
+      );
+    } else {
+      await syncStaticTools(appConfig.availableTools || {});
+      logger.debug('[MCP] No servers configured. MCPManager ready for UI-based servers.');
+    }
+  } catch (error) {
+    logger.error('[MCP] Failed to initialize MCPManager:', error);
+    throw error;
+  }
+  await tombstoneReport;
+}
+
+module.exports = initializeMCPs;
+module.exports.withPluginServers = withPluginServers;
+module.exports.refreshChangedServerTools = refreshChangedServerTools;

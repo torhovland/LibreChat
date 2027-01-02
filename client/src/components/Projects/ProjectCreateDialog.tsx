@@ -1,0 +1,164 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { MAX_CHAT_PROJECT_DESCRIPTION_LENGTH } from 'librechat-data-provider';
+import {
+  cn,
+  Button,
+  OGDialog,
+  OGDialogTemplate,
+  Spinner,
+  useToastContext,
+} from '@librechat/client';
+import type { FormEvent, MutableRefObject, ReactNode } from 'react';
+import type { TChatProject } from 'librechat-data-provider';
+import { useCreateProjectMutation, useGetStartupConfig } from '~/data-provider';
+import { getResponseErrorCode } from '~/utils/errors';
+import ProjectFields from './ProjectFields';
+import { useLocalize } from '~/hooks';
+
+type ProjectCreateDialogProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated?: (project: TChatProject) => void;
+  children?: ReactNode;
+  triggerRef?: MutableRefObject<HTMLButtonElement | null>;
+};
+
+export default function ProjectCreateDialog({
+  open,
+  onOpenChange,
+  onCreated,
+  children,
+  triggerRef,
+}: ProjectCreateDialogProps) {
+  const localize = useLocalize();
+  const formId = useId();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const createProject = useCreateProjectMutation();
+  const { data: startupConfig } = useGetStartupConfig();
+  const descriptionLimit =
+    startupConfig?.projects?.maxDescriptionLength ?? MAX_CHAT_PROJECT_DESCRIPTION_LENGTH;
+  const hasDescription = descriptionLimit > 0;
+  const { showToast } = useToastContext();
+  const isBusy = createProject.isLoading;
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const frameId = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frameId);
+  }, [open]);
+
+  const resetForm = () => {
+    setName('');
+    setDescription('');
+  };
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && isBusy) {
+      return;
+    }
+    onOpenChange(nextOpen);
+    if (!nextOpen) {
+      resetForm();
+    }
+  };
+
+  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmedName = name.trim();
+    if (!trimmedName || isBusy) {
+      return;
+    }
+
+    try {
+      const trimmedDescription = hasDescription ? description.trim() : '';
+      const project = await createProject.mutateAsync({
+        name: trimmedName,
+        ...(trimmedDescription ? { description: trimmedDescription } : {}),
+      });
+      resetForm();
+      onOpenChange(false);
+      onCreated?.(project);
+    } catch (error) {
+      showToast({
+        message: localize(
+          getResponseErrorCode(error) === 'CHAT_PROJECT_LIMIT'
+            ? 'com_ui_project_limit_reached'
+            : 'com_ui_project_create_error',
+        ),
+        status: 'error',
+      });
+    }
+  };
+
+  const saveLabel = localize('com_ui_save');
+
+  return (
+    <OGDialog open={open} onOpenChange={handleOpenChange} triggerRef={triggerRef}>
+      {children}
+      <OGDialogTemplate
+        title={localize('com_ui_new_project')}
+        showCloseButton={false}
+        cancelDisabled={isBusy}
+        className="w-11/12 max-w-md"
+        onEscapeKeyDown={(event) => {
+          if (isBusy) {
+            event.preventDefault();
+          }
+        }}
+        onInteractOutside={(event) => {
+          if (isBusy) {
+            event.preventDefault();
+          }
+        }}
+        main={
+          <form
+            id={formId}
+            onSubmit={handleCreate}
+            aria-busy={isBusy}
+            className="flex flex-col gap-4"
+          >
+            <ProjectFields
+              formId={formId}
+              busy={isBusy}
+              descriptionLimit={descriptionLimit}
+              name={{
+                ref: inputRef,
+                value: name,
+                onChange: (event) => setName(event.target.value),
+              }}
+              description={{
+                value: description,
+                onChange: (event) => setDescription(event.target.value),
+              }}
+            />
+          </form>
+        }
+        buttons={
+          <Button
+            type="submit"
+            form={formId}
+            variant="submit"
+            disabled={!name.trim() || isBusy}
+            aria-busy={isBusy || undefined}
+            aria-label={saveLabel}
+            className="active:scale-[0.96]"
+          >
+            <span className="inline-grid place-items-center">
+              <span
+                aria-hidden={isBusy || undefined}
+                className={cn('col-start-1 row-start-1', isBusy && 'opacity-0')}
+              >
+                {saveLabel}
+              </span>
+              {isBusy && <Spinner size={16} className="col-start-1 row-start-1 size-4" />}
+            </span>
+          </Button>
+        }
+      />
+    </OGDialog>
+  );
+}

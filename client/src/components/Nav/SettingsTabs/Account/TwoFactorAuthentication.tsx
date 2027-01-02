@@ -1,0 +1,331 @@
+import React, { useCallback, useState, useRef } from 'react';
+import { useSetRecoilState } from 'recoil';
+import { isTwoFactorPolicyProvider } from 'librechat-data-provider';
+import {
+  OGDialog,
+  useToastContext,
+  OGDialogContent,
+  OGDialogHeader,
+  OGDialogTitle,
+  Stepper,
+} from '@librechat/client';
+import type { TUser, TVerify2FARequest } from 'librechat-data-provider';
+import {
+  useConfirmTwoFactorMutation,
+  useDisableTwoFactorMutation,
+  useEnableTwoFactorMutation,
+  useGetStartupConfig,
+  useVerifyTwoFactorMutation,
+} from '~/data-provider';
+import { SetupPhase, QRPhase, VerifyPhase, BackupPhase, DisablePhase } from './TwoFactorPhases';
+import { isCredentialRetirementIncomplete, useTwoFactorError } from './errors';
+import { DisableTwoFactorToggle } from './DisableTwoFactorToggle';
+import { useAuthContext, useLocalize } from '~/hooks';
+import store from '~/store';
+import './security.css';
+
+export type Phase = 'setup' | 'qr' | 'verify' | 'backup' | 'disable';
+
+const TwoFactorAuthentication: React.FC = () => {
+  const localize = useLocalize();
+  const { user, logout } = useAuthContext();
+  const { data: startupConfig } = useGetStartupConfig();
+  const setUser = useSetRecoilState(store.user);
+  const { showToast } = useToastContext();
+  const showError = useTwoFactorError();
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  const [secret, setSecret] = useState<string>('');
+  const [otpauthUrl, setOtpauthUrl] = useState<string>('');
+  const [downloaded, setDownloaded] = useState<boolean>(false);
+  const [backupCodes, setBackupCodes] = useState<string[]>([]);
+  const [_disableToken, setDisableToken] = useState<string>('');
+  const [isDialogOpen, setDialogOpen] = useState<boolean>(false);
+  const [verificationToken, setVerificationToken] = useState<string>('');
+  const [signInRequired, setSignInRequired] = useState<boolean>(false);
+  const [phase, setPhase] = useState<Phase>(user?.twoFactorEnabled ? 'disable' : 'setup');
+  const [animatePhase, setAnimatePhase] = useState<boolean>(false);
+
+  const transitionPhase = useCallback((next: Phase) => {
+    setAnimatePhase(true);
+    setPhase(next);
+  }, []);
+
+  const { mutate: confirm2FAMutate } = useConfirmTwoFactorMutation();
+  const { mutate: enable2FAMutate, isLoading: isGenerating } = useEnableTwoFactorMutation();
+  const { mutate: verify2FAMutate, isLoading: isVerifying } = useVerifyTwoFactorMutation();
+  const { mutate: disable2FAMutate, isLoading: isDisabling } = useDisableTwoFactorMutation();
+
+  const steps = [
+    localize('com_ui_2fa_step_start'),
+    localize('com_ui_2fa_scan_qr'),
+    localize('com_ui_verify'),
+    localize('com_ui_backup_codes'),
+  ];
+  const phaseIndex: Record<Phase, number> = {
+    setup: 0,
+    qr: 1,
+    verify: 2,
+    backup: 3,
+    disable: -1,
+  };
+  const currentStep = phaseIndex[phase];
+  const isTwoFactorRequired =
+    startupConfig?.twoFactorAuthenticationRequired === true &&
+    isTwoFactorPolicyProvider(user?.provider);
+
+  const resetState = useCallback(() => {
+    if (user?.twoFactorEnabled && otpauthUrl) {
+      disable2FAMutate(undefined, {
+        onError: (error) => showError(error, 'com_ui_2fa_disable_error'),
+      });
+    }
+
+    setOtpauthUrl('');
+    setSecret('');
+    setBackupCodes([]);
+    setVerificationToken('');
+    setDisableToken('');
+    setPhase(user?.twoFactorEnabled ? 'disable' : 'setup');
+    setAnimatePhase(false);
+    setDownloaded(false);
+  }, [user, otpauthUrl, disable2FAMutate, showError]);
+
+  const handleGenerateQRCode = useCallback(() => {
+    enable2FAMutate(undefined, {
+      onSuccess: ({ otpauthUrl, backupCodes }) => {
+        setOtpauthUrl(otpauthUrl);
+        setSecret(otpauthUrl.split('secret=')[1].split('&')[0]);
+        setBackupCodes(backupCodes);
+        transitionPhase('qr');
+      },
+      onError: (error) => showError(error, 'com_ui_2fa_generate_error'),
+    });
+  }, [enable2FAMutate, showError, transitionPhase]);
+
+  const handleVerify = useCallback(() => {
+    if (!verificationToken) {
+      return;
+    }
+
+    verify2FAMutate(
+      { token: verificationToken },
+      {
+        onSuccess: () => {
+          showToast({ message: localize('com_ui_2fa_verified') });
+          confirm2FAMutate(
+            { token: verificationToken },
+            {
+              onSuccess: () => transitionPhase('backup'),
+              onError: (error) => {
+                /** 2FA is on, but no session replaced this tab's retired one: save codes, sign in. */
+                if (isCredentialRetirementIncomplete(error)) {
+                  showToast({
+                    message: localize('com_ui_2fa_sessions_incomplete'),
+                    status: 'warning',
+                  });
+                  setSignInRequired(true);
+                  transitionPhase('backup');
+                  return;
+                }
+                showError(error, 'com_ui_2fa_invalid');
+              },
+            },
+          );
+        },
+        onError: (error) => showError(error, 'com_ui_2fa_invalid'),
+      },
+    );
+  }, [
+    verificationToken,
+    verify2FAMutate,
+    confirm2FAMutate,
+    localize,
+    showToast,
+    showError,
+    transitionPhase,
+  ]);
+
+  const handleDownload = useCallback(() => {
+    if (!backupCodes.length) {
+      return;
+    }
+    const blob = new Blob([backupCodes.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'backup-codes.txt';
+    a.click();
+    URL.revokeObjectURL(url);
+    setDownloaded(true);
+  }, [backupCodes]);
+
+  const handleConfirm = useCallback(() => {
+    setDialogOpen(false);
+    if (signInRequired) {
+      logout('/login');
+      return;
+    }
+    setPhase('disable');
+    setAnimatePhase(false);
+    showToast({ message: localize('com_ui_2fa_enabled') });
+    setUser(
+      (prev) =>
+        ({
+          ...prev,
+          backupCodes: backupCodes.map((code) => ({
+            code,
+            codeHash: code,
+            used: false,
+            usedAt: null,
+          })),
+          twoFactorEnabled: true,
+        }) as TUser,
+    );
+  }, [setUser, localize, showToast, backupCodes, signInRequired, logout]);
+
+  const handleDisableVerify = useCallback(
+    (token: string, useBackup: boolean) => {
+      // Validate: if not using backup, ensure token has at least 6 digits;
+      // if using backup, ensure backup code has at least 8 characters.
+      if (!useBackup && token.trim().length < 6) {
+        return;
+      }
+
+      if (useBackup && token.trim().length < 8) {
+        return;
+      }
+
+      const payload: TVerify2FARequest = {};
+      if (useBackup) {
+        payload.backupCode = token.trim();
+      } else {
+        payload.token = token.trim();
+      }
+
+      disable2FAMutate(payload, {
+        onSuccess: () => {
+          showToast({ message: localize('com_ui_2fa_disabled') });
+          setDialogOpen(false);
+          setUser(
+            (prev) =>
+              ({
+                ...prev,
+                totpSecret: '',
+                backupCodes: [],
+                twoFactorEnabled: false,
+              }) as TUser,
+          );
+          setPhase('setup');
+          setAnimatePhase(false);
+          setOtpauthUrl('');
+        },
+        onError: (error) => showError(error, 'com_ui_2fa_invalid'),
+      });
+    },
+    [disable2FAMutate, showToast, localize, setUser, showError],
+  );
+
+  return (
+    <OGDialog
+      open={isDialogOpen}
+      onOpenChange={(open) => {
+        setDialogOpen(open);
+        if (!open && signInRequired) {
+          logout('/login');
+          return;
+        }
+        if (!open) {
+          resetState();
+        }
+      }}
+      triggerRef={buttonRef}
+    >
+      <DisableTwoFactorToggle
+        enabled={!!user?.twoFactorEnabled}
+        required={isTwoFactorRequired}
+        onChange={() => {
+          setAnimatePhase(false);
+          setDialogOpen(true);
+        }}
+        disabled={isVerifying || isDisabling || isGenerating}
+        buttonRef={buttonRef}
+      />
+
+      <OGDialogContent className="w-11/12 max-w-lg">
+        <div id="two-factor-authentication-dialog" className="space-y-6">
+          <OGDialogHeader>
+            <OGDialogTitle className="me-10">
+              {user?.twoFactorEnabled
+                ? localize('com_ui_2fa_disable')
+                : localize('com_ui_2fa_setup')}
+            </OGDialogTitle>
+            {phase !== 'disable' && (
+              <Stepper
+                className="mt-4"
+                steps={steps}
+                current={currentStep}
+                label={localize('com_ui_channels_setup_progress')}
+                done={localize('com_ui_done')}
+              />
+            )}
+          </OGDialogHeader>
+
+          <div
+            key={phase}
+            data-testid={`two-factor-phase-${phase}`}
+            data-settings-security-motion={animatePhase ? 'phase' : undefined}
+          >
+            {phase === 'setup' && (
+              <SetupPhase
+                isGenerating={isGenerating}
+                onGenerate={handleGenerateQRCode}
+                onNext={() => transitionPhase('qr')}
+                onError={(error) => showToast({ message: error.message, status: 'error' })}
+              />
+            )}
+
+            {phase === 'qr' && (
+              <QRPhase
+                secret={secret}
+                otpauthUrl={otpauthUrl}
+                onNext={() => transitionPhase('verify')}
+                onError={(error) => showToast({ message: error.message, status: 'error' })}
+              />
+            )}
+
+            {phase === 'verify' && (
+              <VerifyPhase
+                token={verificationToken}
+                onTokenChange={setVerificationToken}
+                isVerifying={isVerifying}
+                onNext={handleVerify}
+                onError={(error) => showToast({ message: error.message, status: 'error' })}
+              />
+            )}
+
+            {phase === 'backup' && (
+              <BackupPhase
+                backupCodes={backupCodes}
+                onDownload={handleDownload}
+                downloaded={downloaded}
+                onNext={handleConfirm}
+                onError={(error) => showToast({ message: error.message, status: 'error' })}
+              />
+            )}
+
+            {phase === 'disable' && (
+              <DisablePhase
+                onDisable={handleDisableVerify}
+                isDisabling={isDisabling}
+                onError={(error) => showToast({ message: error.message, status: 'error' })}
+              />
+            )}
+          </div>
+        </div>
+      </OGDialogContent>
+    </OGDialog>
+  );
+};
+
+export default React.memo(TwoFactorAuthentication);

@@ -1,0 +1,5524 @@
+const { GraphEvents } = require('@librechat/agents');
+const { getMCPRequestContext } = require('~/server/services/MCPRequestContext');
+require('events').EventEmitter.defaultMaxListeners = 100;
+const { logger } = require('@librechat/data-schemas');
+const { getBufferString, HumanMessage } = require('@librechat/agents/langchain/messages');
+const {
+  isEnabled,
+  settleOutputTruncation,
+  noteSentFiles,
+  checkAccess,
+  logToolError,
+  payloadParser,
+  createSafeUser,
+  createSafeAgent,
+  initializeAgent,
+  resolveRequestTenantId,
+  countTokens,
+  getBalanceConfig,
+  createCachedTokenCounter,
+  normalizeAdditionalInstructions,
+  prefetchMCPConfig,
+  createMCPConfigResolver,
+  isMemoryAgentEnabled,
+  resolveMemoryAgent,
+  loadRequestMemories,
+  usageDeps,
+  recordCollectedUsage,
+  collectedUsageParams,
+  detachedUsageDeps,
+  detachedUsageParams,
+  recordTurnFallbackUsage,
+  recordResumedFallbackUsage,
+  countSeededParts,
+  createSubagentUsageEmitter,
+  turnUsage,
+  resolveRunUsageContext,
+  grantExecution,
+  scheduleExecution,
+  asksEveryUse,
+  createScheduledMCPPolicyRecorder,
+  getAgentPromptTokenEstimate,
+  createDetachedSubagentUsageRecorder,
+  sendEvent,
+  computeUsageCostUSD,
+  buildUsageRecord,
+  createSubagentUsageSink,
+  anyAgentReplaysReasoningContent,
+  GenerationJobManager,
+  PENDING_ACTION_EXPIRED_CODE,
+  getTransactionsConfig,
+  resolveRecursionLimit,
+  toClientPendingAction,
+  captureRunPendingAction,
+  computeAgentRequestFingerprint,
+  computeLegacyAgentRequestFingerprint,
+  getRunDiscoveredTools,
+  captureAuthoredSkills,
+  restoreAuthoredSkills,
+  primeResumeSkills,
+  primedSkillNames,
+  captureResumeModelParameters,
+  pickResumeContext,
+  getApprovalTtlMs,
+  getAgentCheckpointer,
+  hasDurableAgentInterruptCheckpoint,
+  isHITLEnabled,
+  resolveToolApprovalPolicy,
+  resolveTurnToolApproval,
+  resolveChatSkillLearning,
+  buildToolApprovalHooks,
+  buildToolApprovalExecutionConfig,
+  collectAttachedCodeEnvironmentAgentIds,
+  collectAttachedCodeEnvironmentPolicySettings,
+  collectAttachedCodeApprovalPolicies,
+  collectAttachedCodeRoutePolicies,
+  buildAttachedCodeEnvironmentAdmissionHooks,
+  approvalHooks,
+  resolveAttachedCodeApprovalMode,
+  resolvePersistedCodeApprovalMode,
+  getCodeApprovalPreservedFields,
+  createConversationCodeApprovalModeSource,
+  getCodeApprovalModeSince,
+  markNativeCodeToolApprovalRequests,
+  markToolApprovalAllowAlways,
+  resolveRunToolApprovalAllows,
+  getRunMCPToolAliases,
+  agentRunUsesCheckpointer,
+  mayToolsAsk,
+  canAgentGraphPause,
+  resolveRunPause,
+  waitsUnattended,
+  showsApprovalCard,
+  followsModeChoice,
+  sessionReadAdmission,
+  sessionSendApprovalAsks,
+  prepareSessionRunSpend,
+  runSessionAssistantSideEffect,
+  handleSessionRunFailure,
+  resolveRunApproval,
+  resolveAgentBuilderAllowAlwaysPolicy,
+  getPluginHookSource,
+  captureAgentCheckpointGeneration,
+  isContentFilterError,
+  isStepLimitError,
+  deleteAgentCheckpoint,
+  LIBRECHAT_CHECKPOINT_NAMESPACE_KEY,
+  createEventActorConfig,
+  LIBRECHAT_CHECKPOINT_STORAGE_OWNER_KEY,
+  checkpointOwnerNamespacePrefix,
+  isAskUserQuestionAdminDisabled,
+  attachAskUserQuestionArgs,
+  prepareRetainedAnswers,
+  withRetainedAnswerTokenCounter,
+  applyRetainedAnswers,
+  prepareRetainedAnswerInvocationMessages,
+  resolveRetainedAnswersConfig,
+  hydrateResumeRunSteps,
+  createContentIndexOffsetHandlers,
+  createSteerIndexOffsetHandlers,
+  wireSteering,
+  applySteer,
+  admitSteerFiles,
+  stripSteerFiles,
+  rollbackSteerFiles,
+  isSteeringSupported,
+  isSteerPreemptSupported,
+  isSteerTerminalContinuationSupported,
+  collectSteerStampTargets,
+  stampSteerPartMedia,
+  createActivityLabelWiring,
+  createActivityPhaseWiring,
+  createReasoningLabelHostWiring,
+  createMCPRuntimeRequestBody,
+  generateReasoningLabelRevision,
+  getLabelUsageSequenceSeed,
+  createAssistantPhaseStampingHandlers,
+  resolveActivityConfig,
+  resolveActivityPhaseConfig,
+  resolveReasoningLabelConfig,
+  getCustomEndpointConfig,
+  mapCollectedMetadataToUsage,
+  resolveActivityLabelModel,
+  resolveActivityPhaseLabelModel,
+  resolveReasoningLabelModel,
+  traceIdForMessage,
+  settlePendingLabelFills,
+  stripActivityLabelParts,
+  stripUnusableSummaryParts,
+  getLatestEventActorSummary,
+  createAgentEventActorSummary,
+  normalizeAgentEventActorSummary,
+  createChatContext,
+  prepareLateChatAgents,
+  createMemoryReader,
+  collectLoadedAgents,
+  createResumeContext,
+  getRequestMemories,
+  getMemoryAgentId,
+  getMemoryAgentInstructions,
+  createMemoryProcessor,
+  selectMemoryWindow,
+  runsMemoryStep,
+  readMemorySnapshots,
+  loadAgent: loadAgentFn,
+  createMultiAgentMapper,
+  createHistoryRowMapping,
+  getReasoningReplayFormatOptions,
+  filterMalformedContentParts,
+  countFormattedMessageTokens,
+  createHistoryPrompt,
+  hydrateMissingIndexTokenCounts,
+  formatTranscript,
+  resolveTurnContext,
+  applyTurnContextToAgents,
+  skillPrimeBody,
+  buildAgentEventActorSkillMessages,
+  isSkillPrimeMessage,
+  collectFileIds,
+  dedupeDocumentNames,
+  limitRequestPages,
+  processTextWithTokenLimit,
+  logAgentMemorySnapshot,
+  createAgentMemoryCallback,
+  assertAgentAttachmentLimits,
+  collectTurnHistoricalIds,
+  includePrimedChatImageIds,
+  splitCarriedAttachments,
+  withoutFilesIn,
+  assertAgentAttachmentTopology,
+  isModelBoundAttachmentFile,
+  isAgentAttachmentLimitError,
+  isAttachmentObjectNotFoundError,
+  buildAgentScopedContext,
+  buildAgentScopedAttachmentMap,
+  buildTurnScopedAttachmentMap,
+  assertTurnScopeLimits,
+  captureAgentTurnScope,
+  resolveScopedTurnAttachments,
+  buildSkillPrimeContentParts,
+  buildInitialToolSessions,
+  addYouTubeVideos,
+  resolveGoogleVideoError,
+  getMCPNote,
+  getUserFacingRequestError,
+  getAttachmentRejectionText,
+  hasGenerationContentProtection,
+  decrementPendingRequest,
+  maybePrewarmCodeSandbox,
+  assertModelBoundContent,
+  reportLocatorTraversalFailure,
+  filterFilesByEndpointRuntimeConfig,
+  createModelBoundChatModelCallback: createModelBoundContentCallback,
+  getPrivateTextInspectionTokens,
+  getPrivateTextModelHooks,
+  createPrivateTextInitialAdmissionCallback,
+  withPrivateTextAdmissionConfig,
+  requirePrivateTextAdmission,
+  settlePrivateTextCompletion,
+  createInitialModelBoundAdmissionCallback,
+  hasModelBoundContentProtection,
+  allowsAssistantSideEffects,
+  isInteractiveAssistantRequest,
+  assertResumeRuntimeContentAllowed,
+  collectReachableAgents,
+  collectSemanticIntentToolNames,
+  stampMcpServerIdentities,
+  attachSubagentContent,
+  getDynamicToolContexts,
+  getSafeErrorMetadata,
+  fixedPauseExecution,
+  createInitializedAgentContextFingerprint,
+  getTemporalAgentInstructions,
+  createSkillContentDigest,
+  normalizeAgentEventActorDiscoveredTools,
+  createCompactionSemanticIndexProjection,
+  restoreCompactionSemanticIndexSnapshot,
+  MAX_AGENT_CONTEXT_SKILLS,
+  normalizeContextMeta,
+  isA2ATurn,
+  canLabelTurn,
+  readHeldCredits,
+  resolveA2ATitle,
+  generateRunTitle,
+  settleA2AAnswer,
+  getA2ARunContext,
+  createA2ARunOptions,
+  resolveRunSeeds: resolveContextSeeds,
+  captureRunContextMeta: captureContextMeta,
+  createContextMetaPublisher,
+  selectRunContextMetaToPublish,
+  resolveToolRoleGrants,
+  createTerminalRunErrorObserver,
+  isAgentRunCancellation,
+  markCompactionOutcome,
+  createQueuedCompactionControl,
+  resolvePersistableCodeEnvironmentDecision,
+  getChatProjectContextKey,
+  isTemporaryTurn,
+  hasEntityEmbeddings,
+  restoreGoogleThoughtSignatures,
+  getGoogleHistoryFormatOptions,
+  excludeAssistantPrefix,
+  settleAssistantPrefix,
+  assistantFailureNotice,
+  createRunLoop,
+  createChatRater,
+  processAssistantStream,
+  isTriggered,
+  readEventBinding,
+  readChatTurnState,
+  isConcurrencyExempt,
+} = require('@librechat/api');
+const {
+  Run,
+  Callback,
+  formatAgentMessages,
+  createMetadataAggregator,
+} = require('@librechat/agents');
+const {
+  Constants,
+  ActivityLabelEvents,
+  UsageEvents,
+  Permissions,
+  VisionModes,
+  ContentTypes,
+  FileSources,
+  ApprovalEvents,
+  EModelEndpoint,
+  PermissionTypes,
+  AgentCapabilities,
+  isAgentsEndpoint,
+  isEphemeralAgentId,
+  removeNullishValues,
+  DEFAULT_MEMORY_MAX_INPUT_TOKENS,
+} = require('librechat-data-provider');
+const { filterFilesByAgentAccess } = require('~/server/services/Files/permissions');
+const { encodeAndFormat } = require('~/server/services/Files/images/encode');
+const { createContextHandlers } = require('~/app/clients/prompts');
+const {
+  getLinkedInstructionsResolver,
+} = require('~/server/services/Endpoints/agents/linkedInstructions');
+const { resolveConfigServers, getAccessibleMcpServerNames } = require('~/server/services/MCP');
+const { getMCPServerTools } = require('~/server/services/Config');
+const { getAccessibleMCPServers } = require('~/server/services/MCP');
+const BaseClient = require('~/app/clients/BaseClient');
+const { getMCPManager, getMCPServersRegistry } = require('~/config');
+const db = require('~/models');
+
+const loadAgent = (params) =>
+  loadAgentFn(params, {
+    getAgent: db.getAgentWithVersionCount,
+    getMCPServerTools,
+    getAccessibleMCPServers,
+  });
+
+const MEMORY_INPUT_CHARS_PER_TOKEN = 8;
+
+/**
+ * Request values `langfuse.trace.conversationMetadataFields` may export.
+ * The model label rides the trace-only `options.traceContext`: the
+ * initialized agent's `model_parameters` drop it (`extractLibreChatParams`),
+ * and a top-level `modelLabel` option would also rename the assistant in
+ * formatted messages. A module function rather than a method so partial
+ * client contexts (tests, resume) need no prototype.
+ * @param {AgentClient['options'] | undefined} options
+ */
+function buildTraceContext(options) {
+  return {
+    endpoint: options?.endpoint,
+    endpointType: options?.endpointType,
+    modelLabel: options?.traceContext?.modelLabel ?? options?.modelLabel,
+    spec: options?.spec,
+  };
+}
+
+const resolveRunSeeds = (client) =>
+  resolveContextSeeds(client.contextMeta, () => client.getEncoding());
+
+/**
+ * The compact context state of a run, for its response message: never message content. Called from
+ * `finally`, so values survive an abort.
+ */
+const captureRunContextMeta = (client) =>
+  captureContextMeta(client.run, {
+    a2a: getA2ARunContext(client.run),
+    getEncoding: () => client.getEncoding(),
+  });
+
+class AgentClient extends BaseClient {
+  isUnbilled() {
+    return isA2ATurn(this.options);
+  }
+
+  getModelBoundAttachmentsForEndpoint(attachments) {
+    return filterFilesByEndpointRuntimeConfig(this.options.req.config, {
+      files: (attachments ?? []).filter(isModelBoundAttachmentFile),
+      endpoint: this.options.agent?.endpoint ?? this.options.endpoint ?? EModelEndpoint.agents,
+      endpointType: this.options.endpointType,
+      skipTotalSizeLimit: true,
+      preserveTextSources: true,
+    });
+  }
+
+  getProcessableAttachmentsForEndpoint(attachments, modelBoundAttachments) {
+    const admittedModelAttachments =
+      modelBoundAttachments ?? this.getModelBoundAttachmentsForEndpoint(attachments);
+    const admittedObjects = new Set(admittedModelAttachments);
+    const admittedFileIds = collectFileIds(admittedModelAttachments);
+    return (attachments ?? []).filter(
+      (file) =>
+        !isModelBoundAttachmentFile(file) ||
+        admittedObjects.has(file) ||
+        (file?.file_id && admittedFileIds.has(file.file_id)),
+    );
+  }
+
+  async addDocuments(message, attachments, onMissingFile) {
+    const memoryContext = {
+      req: this.options.req,
+      conversationId: this.conversationId,
+      messageId: message.messageId,
+      attachments,
+    };
+    logAgentMemorySnapshot('before_encode_documents', memoryContext);
+    try {
+      return await super.addDocuments(message, attachments, onMissingFile);
+    } finally {
+      logAgentMemorySnapshot('after_encode_documents', memoryContext);
+    }
+  }
+
+  async processAttachments(message, attachments, fileConsumers, onMissingFile) {
+    const modelBoundAttachments = this.getModelBoundAttachmentsForEndpoint(attachments);
+    const processableAttachments = this.getProcessableAttachmentsForEndpoint(
+      attachments,
+      modelBoundAttachments,
+    );
+    assertAgentAttachmentLimits({
+      attachments: modelBoundAttachments,
+      historicalFileIds: this.turnHistoricalAttachmentIds,
+      req: this.options.req,
+      endpoint: this.options.agent?.endpoint ?? this.options.endpoint,
+      endpointType: this.options.endpointType,
+    });
+    const memoryContext = {
+      req: this.options.req,
+      conversationId: this.conversationId,
+      messageId: message.messageId,
+      attachments: modelBoundAttachments,
+    };
+    logAgentMemorySnapshot('before_process_attachments', memoryContext);
+    try {
+      return await super.processAttachments(
+        message,
+        processableAttachments,
+        fileConsumers,
+        onMissingFile,
+      );
+    } finally {
+      logAgentMemorySnapshot('after_process_attachments', memoryContext);
+    }
+  }
+
+  /** A lazy subagent resolver passes the `scope` it captured: it can outlive `this.options`. */
+  getFilteredScopedAttachmentMap(
+    sharedAttachmentIds,
+    attachmentsByAgentId = this.options.agentContextAttachmentsByAgentId,
+    agents = collectReachableAgents([this.options.agent, ...(this.agentConfigs?.values() ?? [])]),
+    scope = this.options,
+  ) {
+    return buildTurnScopedAttachmentMap({
+      scope,
+      agents,
+      attachmentsByAgentId,
+      sharedRunAttachmentIds: sharedAttachmentIds,
+    });
+  }
+
+  /** `scope`: as in {@link AgentClient#getFilteredScopedAttachmentMap}. */
+  assertTurnAttachmentLimits(sharedAttachments, scopedAttachmentInjections, scope = this.options) {
+    assertTurnScopeLimits({
+      scope,
+      attachments: [...sharedAttachments, ...scopedAttachmentInjections],
+    });
+  }
+
+  admitSteerAttachments(files, steerId) {
+    admitSteerFiles(this, files, steerId);
+  }
+
+  async assertHistoricalAttachmentLimits(historicalAttachments) {
+    const currentAttachments = this.options.attachments ? await this.options.attachments : [];
+    const compatibleHistoricalAttachments =
+      this.getModelBoundAttachmentsForEndpoint(historicalAttachments);
+    const compatibleCurrentAttachments = withoutFilesIn(
+      this.getModelBoundAttachmentsForEndpoint(currentAttachments),
+      compatibleHistoricalAttachments,
+    );
+    this.turnSteerAttachmentHistory = undefined;
+    this.turnHistoricalAttachmentIds = collectTurnHistoricalIds({
+      historical: historicalAttachments,
+      attachments: currentAttachments,
+      requested: this.options.currentRequestAttachments,
+    });
+    const sharedAttachments = [...compatibleHistoricalAttachments, ...compatibleCurrentAttachments];
+    const sharedAttachmentIds = collectFileIds(sharedAttachments);
+    const agents = collectReachableAgents([
+      this.options.agent,
+      ...(this.agentConfigs?.values() ?? []),
+    ]);
+    const scopedAttachmentMap = this.getFilteredScopedAttachmentMap(
+      sharedAttachmentIds,
+      this.options.agentContextAttachmentsByAgentId,
+      agents,
+    );
+    const endpointsByAgentId = new Map(
+      agents
+        .filter((agent) => agent?.id)
+        .map((agent) => [
+          agent.id,
+          {
+            endpoint: agent.endpoint,
+            endpointType: agent === this.options.agent ? this.options.endpointType : undefined,
+          },
+        ]),
+    );
+    assertAgentAttachmentTopology({
+      sharedAttachments,
+      historicalFileIds: this.turnHistoricalAttachmentIds,
+      scopedAttachmentsByAgentId: scopedAttachmentMap,
+      req: this.options.req,
+      endpoint: this.options.agent?.endpoint ?? this.options.endpoint,
+      endpointType: this.options.endpointType,
+      endpointsByAgentId,
+    });
+    this.assertTurnAttachmentLimits(sharedAttachments, [...scopedAttachmentMap.values()].flat());
+    return compatibleHistoricalAttachments;
+  }
+
+  /** Mirrors the SDK's `MultiAgentGraph.analyzeGraph`: every loaded agent
+   * without an incoming edge starts in the first graph wave, falling back to
+   * the first agent for a cycle. */
+  static getStartingAgentIds(agents) {
+    const agentIds = [
+      ...new Set(
+        (agents ?? [])
+          .map((agent) => agent?.id)
+          .filter((agentId) => typeof agentId === 'string' && agentId.length > 0),
+      ),
+    ];
+    const incomingAgentIds = new Set();
+    for (const edge of agents?.[0]?.edges ?? []) {
+      const destinations = Array.isArray(edge?.to) ? edge.to : [edge?.to];
+      for (const destination of destinations) {
+        if (typeof destination === 'string' && destination.length > 0) {
+          incomingAgentIds.add(destination);
+        }
+      }
+    }
+    const startingAgentIds = agentIds.filter((agentId) => !incomingAgentIds.has(agentId));
+    return startingAgentIds.length > 0 ? startingAgentIds : agentIds.slice(0, 1);
+  }
+
+  constructor(options = {}) {
+    super(null, options);
+    /** The current client class
+     * @type {string} */
+    this.clientName = EModelEndpoint.agents;
+
+    /** @type {number | undefined} */
+    this.jobCreatedAt = options.jobCreatedAt;
+    /** Generation-scoped LangGraph checkpoint namespace. Legacy paused jobs
+     * intentionally use the historical empty namespace. @type {string} */
+    this.checkpointNamespace = options.checkpointNamespace ?? '';
+    /** Bound-event invocation state is assigned immediately before sendMessage,
+     * after the SDK has prepared its isolated fork. */
+    this.eventActorCheckpointId = undefined;
+    this.eventActorInvocationId = undefined;
+    this.eventActorContinuation = undefined;
+    this.eventActorSkillPrimeResult = undefined;
+    this.eventActorDiscoveredToolNames = undefined;
+    this.eventActorSummary = undefined;
+    /** Advisory compaction guidance retained and evolved across graph reconstruction.
+     * @type {import('@librechat/agents').CompactionSemanticIndexSnapshot | undefined} */
+    this.compactionSemanticIndexSnapshot = undefined;
+
+    /** @type {AgentRun} */
+    this.run;
+
+    /** Resolves with the agent run once `chatCompletion` initializes it (or
+     *  `null` if initialization fails), letting immediate-mode title generation
+     *  await the run instead of throwing when fired before the run exists.
+     *  @type {Promise<AgentRun | null> | null} */
+    this._runReady = null;
+    /** @type {((run: AgentRun | null) => void) | null} */
+    this._resolveRun = null;
+
+    const {
+      agentConfigs,
+      contentParts,
+      stepMap,
+      collectedUsage,
+      collectedThoughtSignatures,
+      artifactPromises,
+      maxContextTokens,
+      subagentAggregatorsByToolCallId,
+      contextUsageSink,
+      usageEmitSink,
+      truncationSink,
+      toolInputValidationErrors,
+      ...clientOptions
+    } = options;
+
+    this.agentConfigs = agentConfigs;
+    this.maxContextTokens = maxContextTokens;
+    /** Latest visible context snapshot for this response, captured live by the
+     *  ON_CONTEXT_USAGE handler; persisted on `metadata.contextUsage`.
+     *  @type {{ latest: import('librechat-data-provider').TContextUsageEvent | null } | undefined} */
+    this.contextUsageSink = contextUsageSink;
+    if (this.contextUsageSink != null) {
+      this.contextUsageSink.onSnapshot = () => this.publishRunContextMeta({ live: true });
+    }
+    /** Every emitted `on_token_usage` payload for this response (primary,
+     *  summarization, sequential, and subagent); aggregated into the rollup
+     *  persisted on `metadata.usage`.
+     *  @type {Array<import('librechat-data-provider').TTokenUsageEvent> | undefined} */
+    this.usageEmitSink = usageEmitSink;
+    /** Whether the latest answer call hit its output limit, filled by the model-end handler.
+     *  @type {import('@librechat/api').OutputTruncationSink | undefined} */
+    this.truncationSink = truncationSink;
+    /** Schema-validation exceptions keyed by tool-call ID. The completion
+     *  handler consumes these to distinguish execution failures from tool
+     *  output that merely contains similar text.
+     *  @type {Map<string, import('@librechat/api').ToolInputValidationError> | undefined} */
+    this.toolInputValidationErrors = toolInputValidationErrors;
+    /** @type {MessageContentComplex[]} */
+    this.contentParts = contentParts;
+    /** Original run-step identity used by the content aggregator to attach
+     *  completion events to their rendered content indices.
+     *  @type {Map<string, import('@librechat/agents').RunStep | undefined> | undefined} */
+    this.stepMap = stepMap;
+    /** @type {Array<UsageMetadata>} */
+    this.collectedUsage = collectedUsage;
+    /** @type {import('@librechat/api').GoogleThoughtSignatures | undefined} */
+    this.collectedThoughtSignatures = collectedThoughtSignatures;
+    /** @type {ArtifactPromises} */
+    this.artifactPromises = artifactPromises;
+    /** Per-request map of `createContentAggregator` instances keyed by
+     *  the parent's `tool_call_id`. `ON_SUBAGENT_UPDATE` events stream
+     *  into each aggregator as they arrive; `finalizeSubagentContent`
+     *  harvests `contentParts` onto the matching `subagent` tool_call
+     *  so the child's full activity survives a page refresh. */
+    this.subagentAggregatorsByToolCallId = subagentAggregatorsByToolCallId ?? new Map();
+    /** In-flight `on_token_usage` emits from subagent child runs. The sink
+     *  fires the emitter without awaiting, so chatCompletion's finally flushes
+     *  these before returning — otherwise job cleanup can race the persist.
+     *  @type {Promise<void>[]} */
+    this.pendingSubagentEmits = [];
+    /** Set when the graph exhausted its per-turn step budget (`recursionLimit`).
+     *  Read by `request.js`/`resume.js` to persist the row as `unfinished` with
+     *  `Constants.TOOL_CALL_LIMIT_FINISH_REASON` instead of publishing an error.
+     *  @type {boolean} */
+    this.stepLimitReached = false;
+    /** Stable per-generation sequence for subagent usage events. Detached
+     * usage is billed outside `collectedUsage`, so array length is no longer
+     * a valid sequence source. @type {number} */
+    this.subagentUsageSeq =
+      usageEmitSink?.filter((event) => event?.usage_type === 'subagent').length ?? 0;
+    /** @type {AgentClientOptions} */
+    this.options = Object.assign({ endpoint: options.endpoint }, clientOptions);
+    if (
+      isTriggered(this.options.req) &&
+      readEventBinding(this.options.req)?.parentConversationId != null
+    ) {
+      /** Preserve initialization-time semantic inputs before buildMessages
+       * decorates live agent instructions with request memory/MCP context. */
+      this.eventActorAgentContextSources = this.getEventActorAgents().map((agent) => ({
+        id: agent.id,
+        version: agent.version,
+        provider: agent.provider,
+        model: agent.model ?? agent.model_parameters?.model,
+        instructions: agent.instructions,
+        additional_instructions: agent.additional_instructions,
+        conversationInstructions: getTemporalAgentInstructions(agent.dynamicToolContextMap),
+        model_parameters: JSON.parse(JSON.stringify(agent.model_parameters ?? {})),
+        toolDefinitions: JSON.parse(JSON.stringify(agent.toolDefinitions ?? [])),
+        toolRegistryDefinitions: JSON.parse(
+          JSON.stringify(
+            [...(agent.toolRegistry?.values() ?? [])].sort((left, right) =>
+              left.name.localeCompare(right.name),
+            ),
+          ),
+        ),
+        tool_options: JSON.parse(JSON.stringify(agent.tool_options ?? {})),
+        execution: JSON.parse(
+          JSON.stringify({
+            endpoint: agent.endpoint,
+            configId: agent.configId,
+            tool_kwargs: agent.tool_kwargs,
+            edges: agent.edges,
+            end_after_tools: agent.end_after_tools,
+            hide_sequential_outputs: agent.hide_sequential_outputs,
+            stateful_code_sessions: agent.stateful_code_sessions,
+            stateful_code_environment: agent.stateful_code_environment,
+            execution_route_key:
+              agent.codeExecutionContext?.executionRouteKey ??
+              agent.codeExecutionContext?.executionProfile,
+            artifacts: agent.artifacts,
+            recursion_limit: agent.recursion_limit,
+            subagents: agent.subagents,
+            memory_scope: agent.memory_scope,
+            memory_access: agent.memory_access ?? undefined,
+            skills_enabled: agent.skills_enabled,
+            skill_authoring_enabled: agent.skill_authoring_enabled,
+            skills_scope: agent.skills_scope,
+            skills: agent.skills,
+            backgroundToolNames: agent.backgroundToolNames,
+            intentToolNames: agent.intentToolNames,
+          }),
+        ),
+        manualSkillPrimes: agent.manualSkillPrimes,
+        alwaysApplySkillPrimes: agent.alwaysApplySkillPrimes,
+      }));
+    }
+    /** @type {string} */
+    this.model = this.options.agent.model_parameters.model;
+    /** The key for the usage object's input tokens
+     * @type {string} */
+    this.inputTokensKey = 'input_tokens';
+    /** The key for the usage object's output tokens
+     * @type {string} */
+    this.outputTokensKey = 'output_tokens';
+    /** @type {UsageMetadata} */
+    this.usage;
+    /** @type {Record<string, number>} */
+    this.indexTokenCountMap = {};
+    /** @type {Array<Record<string, unknown>> | null} */
+    this.memoryPayload = null;
+    /** Mutable content-index shift shared with the steer offset handlers.
+     *  Incremented each time a steer part is spliced into `contentParts`, so
+     *  SDK-emitted indices that arrive after an injection land past it.
+     *  @type {import('@librechat/api').SteerOffsetState} */
+    this.steerOffsetState = { offset: 0 };
+    this.appliedSteerParts = new Map();
+    this.admittedSteerAttachments = new Map();
+    this.turnSteerAttachmentHistory = undefined;
+    /** @type {(messages: BaseMessage[], inspectionMessages?: BaseMessage[]) => Promise<void>} */
+    this.processMemory;
+  }
+
+  /**
+   * Returns the aggregated content parts for the current run.
+   * @returns {MessageContentComplex[]} */
+  getContentParts() {
+    return this.contentParts;
+  }
+
+  /**
+   * Attaches each buffered child to the `subagent` call that started it, at any depth, so the
+   * child's activity survives a reload. Runs once per message save (from `sendCompletion`'s
+   * `finally`).
+   */
+  finalizeSubagentContent() {
+    attachSubagentContent(
+      this.contentParts,
+      this.subagentAggregatorsByToolCallId,
+      (id, err) =>
+        logger.warn(
+          `[AgentClient] Failed to attach subagent content for tool_call ${id}`,
+          getSafeErrorMetadata(err),
+        ),
+      this.pausedContent,
+    );
+  }
+
+  /** Stamps host-resolved MCP identities onto persisted calls so future replay
+   * can distinguish delimiter-bearing tool names from longer server names. */
+  stampMcpServerIdentities() {
+    stampMcpServerIdentities({
+      contentParts: this.contentParts,
+      roots: [this.options.agent, ...(this.agentConfigs?.values() ?? [])],
+    });
+  }
+
+  /**
+   * Applies one drained steer to this turn; see `applySteer` in `@librechat/api`.
+   * @param {string} streamId
+   * @param {import('@librechat/api').SteerQueueItem} item
+   */
+  async applySteerPart(streamId, item) {
+    await applySteer(this, GenerationJobManager, streamId, item);
+  }
+
+  async stripSteerAttachmentRefs(streamId, item) {
+    await stripSteerFiles(this, GenerationJobManager, streamId, item);
+  }
+
+  rollbackSteerAttachmentAdmission(steerId) {
+    rollbackSteerFiles(this, steerId);
+  }
+
+  /**
+   * The `steering` option for `createRun`; see `wireSteering` in `@librechat/api`.
+   * @param {string | undefined} streamId
+   */
+  buildSteerWiring(streamId) {
+    return wireSteering(this, streamId, {
+      getFiles: db.getFiles,
+      support: {
+        steering: isSteeringSupported,
+        preempt: isSteerPreemptSupported,
+        terminal: isSteerTerminalContinuationSupported,
+      },
+    });
+  }
+
+  /**
+   * Registers the parent conversation write as a child-dispatch prerequisite.
+   * The store retains only the persistence promise, never this request-scoped client.
+   * @param {string} message
+   * @param {Record<string, unknown>} [opts]
+   */
+  async sendMessage(message, opts = {}) {
+    const subagentTasks = this.options?.subagentTasks;
+    const store = subagentTasks?.store;
+    if (typeof store?.registerParentPersistence !== 'function') {
+      return super.sendMessage(message, opts);
+    }
+    const getReqData = opts.getReqData;
+    return super.sendMessage(message, {
+      ...opts,
+      getReqData: (data = {}) => {
+        getReqData?.(data);
+        if (data.userMessagePromise instanceof Promise) {
+          store.registerParentPersistence(
+            subagentTasks.scopeId,
+            data.userMessagePromise,
+            this.options.req?.resolvedConversation,
+          );
+        }
+      },
+    });
+  }
+
+  setOptions(_options) {}
+
+  /**
+   * Resolve provider + client options for the
+   * tool-batch summary model. Same resolution path as titleConvo minus the
+   * title-specific branches. Model precedence: the endpoint's
+   * `activityModel` > its `titleModel` > the agent's own model, on the
+   * endpoint named by `activityEndpoint` (default: the agent's).
+   */
+  async resolveActivityLabelLLM() {
+    /** Memoized per response: resolution reads provider config and can hit the
+     *  database for user keys, and nothing it depends on changes between
+     *  batches of the same run — so re-resolving on every batch (twice, with
+     *  usage accounting) is repeated credential work for an identical result.
+     *  The promise is cached rather than the value so concurrent batches share
+     *  one in-flight resolution. */
+    this.activityLabelLLMPromise =
+      this.activityLabelLLMPromise ??
+      resolveActivityLabelModel({
+        req: this.options.req,
+        agent: this.options.agent,
+        /** Same public-endpoint-first field resolution as the wiring gate. */
+        publicEndpoint: this.options.endpoint,
+        ids: {
+          messageId: this.responseMessageId,
+          conversationId: this.conversationId,
+          parentMessageId: this.parentMessageId,
+        },
+        db: { getUserKey: db.getUserKey, getUserKeyValues: db.getUserKeyValues },
+      }).catch((error) => {
+        /** Never cache a rejection: a transient credential read failure would
+         *  otherwise disable labels for the rest of the response. */
+        this.activityLabelLLMPromise = null;
+        throw error;
+      });
+    return this.activityLabelLLMPromise;
+  }
+
+  /** Phase resolution is independently configurable and memoized per response. */
+  async resolveActivityPhaseLabelLLM() {
+    this.activityPhaseLabelLLMPromise =
+      this.activityPhaseLabelLLMPromise ??
+      resolveActivityPhaseLabelModel({
+        req: this.options.req,
+        agent: this.options.agent,
+        publicEndpoint: this.options.endpoint,
+        ids: {
+          messageId: this.responseMessageId,
+          conversationId: this.conversationId,
+          parentMessageId: this.parentMessageId,
+        },
+        db: { getUserKey: db.getUserKey, getUserKeyValues: db.getUserKeyValues },
+      }).catch((error) => {
+        this.activityPhaseLabelLLMPromise = null;
+        throw error;
+      });
+    return this.activityPhaseLabelLLMPromise;
+  }
+
+  /** Reasoning-label resolution is independently configurable and memoized per response. */
+  async resolveReasoningLabelLLM() {
+    this.reasoningLabelLLMPromise =
+      this.reasoningLabelLLMPromise ??
+      resolveReasoningLabelModel({
+        req: this.options.req,
+        agent: this.options.agent,
+        publicEndpoint: this.options.endpoint,
+        ids: {
+          messageId: this.responseMessageId,
+          conversationId: this.conversationId,
+          parentMessageId: this.parentMessageId,
+        },
+        db: { getUserKey: db.getUserKey, getUserKeyValues: db.getUserKeyValues },
+      }).catch((error) => {
+        this.reasoningLabelLLMPromise = null;
+        throw error;
+      });
+    return this.reasoningLabelLLMPromise;
+  }
+
+  /** Seeds the shared negative usage sequence from durable label-call state. */
+  seedActivityLabelUsageSequence() {
+    this.activityLabelUsageSeq = getLabelUsageSequenceSeed(
+      this.contentParts ?? [],
+      this.activityLabelUsageSeq,
+    );
+  }
+
+  /**
+   * Bills the label call and folds its usage into the response rollup with
+   * an `activity-label` tag (subagent precedent) so `metadata.usage` and the
+   * live cost gauge reflect it. Tagged, so it is not a PRIMARY usage event
+   * and cannot disturb the context-snapshot pairing in buildResponseMetadata.
+   */
+  async recordActivityLabelUsage(
+    collectedMetadata,
+    model,
+    endpointTokenConfig,
+    sameEndpoint,
+    /** Optional suppression gate, defaulting open. The hook-driven paths
+     *  deliberately pass nothing: they invoke accounting ONLY for a
+     *  COMMITTED fill, and a committed (visible) label must bill even when
+     *  its scope closed during the durable emit — the commit flag, not the
+     *  scope, is the billing authority. */
+    scopeOpen = () => true,
+    /** The LABEL endpoint's provider — cost math needs it to know whether
+     *  cache tokens are folded into `input_tokens` (additive providers like
+     *  Bedrock keep them separate). */
+    provider = undefined,
+    /** Lazy `() => ({ promptText, completionText })` fallback. When the
+     *  provider omits usage metadata entirely, labels bill by ESTIMATE —
+     *  the title convention — from locally counted text rather than going
+     *  unbilled. Invoked only when no entry carries a real token count. */
+    estimate = undefined,
+    /** Separate telemetry bucket for parent phase summaries. */
+    usageType = 'activity-label',
+  ) {
+    const appConfig = this.options.req?.config;
+    /** Provider ON EVERY ENTRY, not just the streamed event: `splitUsage`
+     *  keys additive-vs-subset cache math on `usage.provider`, and an
+     *  unknown provider takes the additive branch — for Anthropic/OpenAI
+     *  (cache already inside `input_tokens`) that re-adds cache_read and
+     *  cache_creation on top, double-charging the balance while the
+     *  streamed cost (which carries the provider) disagrees. */
+    let collectedUsage = mapCollectedMetadataToUsage(collectedMetadata, provider).map((usage) =>
+      provider != null ? { ...usage, provider } : usage,
+    );
+    const hasRealUsage = collectedUsage.some(
+      (usage) => usage.input_tokens != null || usage.output_tokens != null,
+    );
+    if (!hasRealUsage && typeof estimate === 'function') {
+      try {
+        const { promptText = '', completionText = '' } = estimate() ?? {};
+        const [input_tokens, output_tokens] = await Promise.all([
+          countTokens(promptText),
+          countTokens(completionText),
+        ]);
+        collectedUsage = [
+          provider != null
+            ? { input_tokens, output_tokens, provider }
+            : { input_tokens, output_tokens },
+        ];
+      } catch (err) {
+        logger.warn(
+          `[AgentClient] Failed to estimate activity-label usage: ${err?.message ?? err}`,
+        );
+      }
+    }
+    if (
+      collectedUsage.length === 0 ||
+      !collectedUsage.some((usage) => usage.input_tokens != null || usage.output_tokens != null)
+    ) {
+      return;
+    }
+    if (!scopeOpen()) {
+      return;
+    }
+    const streamId = readChatTurnState(this.options.req).streamId || null;
+    const includeCost = this.options.req?.config?.interfaceConfig?.contextCost === true;
+    /** Cross-endpoint labels (`activityEndpoint`) price with THEIR endpoint's
+     *  rates. `undefined` is a MEANINGFUL result for a built-in label endpoint
+     *  (built-ins price from the shared table, not a per-endpoint map), so it
+     *  must not fall through to the agent's custom rates — a custom primary
+     *  pointing `activityEndpoint` at a built-in would bill the label at its
+     *  own rates. Only inherit when the label actually runs on the agent's
+     *  endpoint. */
+    const labelTokenConfig = sameEndpoint
+      ? (endpointTokenConfig ?? this.options.endpointTokenConfig)
+      : endpointTokenConfig;
+    for (const usage of collectedUsage) {
+      /** `seq` is normally a position in `collectedUsage` (each emitter
+       *  pushes, then emits with the new length). Label usage is billed
+       *  separately and never appended there, so it has no position: any
+       *  positive value eventually collides with a real one, and the client
+       *  dedupes on `runId:seq`. Labels therefore occupy a NEGATIVE seq
+       *  namespace that positional sequences can never reach. The key is
+       *  only used for Set membership, so the sign is inert. */
+      this.activityLabelUsageSeq = (this.activityLabelUsageSeq ?? 0) + 1;
+      const data = {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        /** Cache tokens ride along (subagent-event shape) so display and
+         *  aggregation price cached label calls at cache rates. */
+        ...(usage.input_token_details != null && {
+          input_token_details: usage.input_token_details,
+        }),
+        ...(provider != null && { provider }),
+        model,
+        usage_type: usageType,
+        /**
+         * Scoped to the GENERATION, not just the response. Editing one
+         * assistant response reuses its `responseMessageId` while each fresh
+         * server generation restarts `activityLabelUsageSeq`, so a second
+         * edit re-emitted `<responseId>:-1` and the client — which dedupes on
+         * exactly `runId:seq` — discarded the newer usage even though its
+         * balance transaction was still written. `jobCreatedAt` is the run's
+         * own epoch: stable across reconnects and HITL resumes of one
+         * generation, distinct between generations.
+         */
+        runId:
+          this.jobCreatedAt != null
+            ? `${this.responseMessageId}:${this.jobCreatedAt}`
+            : this.responseMessageId,
+        seq: -this.activityLabelUsageSeq,
+        /** Cost coverage is all-or-nothing in `aggregateEmittedUsage`: an
+         *  event without `cost` suppresses the whole response's cost when
+         *  `interface.contextCost` is on. */
+        cost: includeCost
+          ? computeUsageCostUSD(
+              { ...usage, model, provider },
+              { getMultiplier: db.getMultiplier, getCacheMultiplier: db.getCacheMultiplier },
+              labelTokenConfig,
+            )
+          : undefined,
+      };
+      /** Fold into the response rollup synchronously, then stream it like
+       *  primary/subagent usage so the live session gauge stays honest.
+       *  Retained and flushed with the subagent emits so job cleanup cannot
+       *  race the persist. */
+      this.usageEmitSink?.push(data);
+      if (streamId) {
+        const emit = GenerationJobManager.emitChunk(
+          streamId,
+          {
+            event: UsageEvents.ON_TOKEN_USAGE,
+            data,
+          },
+          /** Same epoch scoping as the label event: this usage is recorded
+           *  from a detached generation and must not bill against whichever
+           *  generation replaced it. */
+          { expectedCreatedAt: this.jobCreatedAt },
+        ).catch((err) => {
+          logger.warn(`[AgentClient] Failed to emit ${usageType} usage: ${err?.message ?? err}`);
+        });
+        this.pendingSubagentEmits.push(emit);
+      }
+    }
+    await this.recordCollectedUsage({
+      collectedUsage,
+      context: usageType,
+      model,
+      endpointTokenConfig: labelTokenConfig,
+      /** The label ran elsewhere, so its config governs even when undefined. */
+      crossEndpoint: sameEndpoint === false,
+      balance: getBalanceConfig(appConfig),
+      transactions: getTransactionsConfig(appConfig),
+      messageId: this.responseMessageId,
+      /** Billed, but NOT the response's stream usage — see the parameter. */
+      updateStreamUsage: false,
+    }).catch((err) => {
+      logger.error(
+        '[api/server/controllers/agents/client.js #recordActivityLabelUsage] Error recording usage',
+        err,
+      );
+    });
+  }
+
+  /**
+   * Bridges label generation to the SDK's `run.generateActivityLabel()` so
+   * the fast-model call is Langfuse-traced under the conversation's session
+   * (thread_id) with its own tags — never as an orphan trace. Returns null
+   * when the label could not be generated.
+   */
+  async generateActivityLabelViaRun({
+    entries,
+    context,
+    previousLabels,
+    traceSeed,
+    signal,
+    charLimit,
+    prompt,
+    executingAgentId,
+    deferUsage,
+  }) {
+    /** Version gating happens at wiring time via the `sdkCapable` prototype
+     *  probe, so this only catches a run that is missing or not yet built.
+     *  Resolve `undefined` (not `null`) so the hook reads it as "this path
+     *  cannot serve the request" and falls back to the direct model call;
+     *  `null` would mean "ran, produced no label" and would leave the slot
+     *  permanently empty. */
+    if (typeof this.run?.generateActivityLabel !== 'function') {
+      return undefined;
+    }
+    const { provider, clientOptions, endpointTokenConfig, sameEndpoint } =
+      await this.resolveActivityLabelLLM();
+    const { handleLLMEnd, collected: collectedMetadata } = createMetadataAggregator();
+    /**
+     * NO scope gate here: the hook invokes this ONLY for a COMMITTED fill,
+     * and the commit flag is the single billing authority. A scope that
+     * closes while the fill's durable emit is in flight does not un-commit
+     * the label — it is persisted and visible — so gating on the scope here
+     * turned that race into a completed provider call escaping both the
+     * label charge and the primary abort accounting. The reverse direction
+     * (billed but never shown) is enforced by the commit gate itself: a
+     * dropped fill never reaches this callback.
+     */
+    /**
+     * The PROMPT THE SDK ACTUALLY SENT, captured at chain start. The hook's
+     * estimate thunk carries this module's locally built prompt — same
+     * entries and instruction but different framing — so estimated billing
+     * on this path would count a prompt that was never sent. When capture
+     * succeeded, it replaces the thunk's promptText.
+     */
+    let sdkPromptText;
+    const capturePrompt = {
+      handleLLMStart: (_llm, prompts) => {
+        sdkPromptText = Array.isArray(prompts) ? prompts.join('\n') : undefined;
+      },
+      handleChatModelStart: (_llm, messages) => {
+        try {
+          sdkPromptText = (messages ?? [])
+            .flat()
+            .map((message) =>
+              typeof message?.content === 'string'
+                ? message.content
+                : JSON.stringify(message?.content ?? ''),
+            )
+            .join('\n');
+        } catch {
+          /** Estimation falls back to the local approximation. */
+        }
+      },
+    };
+    const recordUsage = async (estimate) => {
+      const refined =
+        typeof estimate === 'function'
+          ? () => {
+              const base = estimate() ?? {};
+              return sdkPromptText != null && sdkPromptText.length > 0
+                ? { ...base, promptText: sdkPromptText }
+                : base;
+            }
+          : estimate;
+      await this.recordActivityLabelUsage(
+        collectedMetadata,
+        clientOptions.model,
+        endpointTokenConfig,
+        sameEndpoint,
+        undefined,
+        provider,
+        refined,
+      );
+    };
+    /**
+     * Accounting is DEFERRED to the hook, which runs it only after the slot
+     * commit settles. Awaiting it here (pre-fill) let the settlement window
+     * expire during the balance write: the charge landed, then the fill was
+     * dropped as out-of-scope — billed, never shown. Registered before the
+     * call so a mid-call throw still bills whatever metadata the provider
+     * returned, exactly like the old `finally` did.
+     */
+    let usageDeferred = false;
+    if (typeof deferUsage === 'function') {
+      usageDeferred = true;
+      deferUsage(recordUsage);
+    }
+    try {
+      const { label } = await this.run.generateActivityLabel({
+        provider,
+        clientOptions,
+        entries: entries.map(({ toolName, toolInput, toolOutput, error, status }) => ({
+          toolName,
+          toolInput,
+          toolOutput,
+          error,
+          status,
+        })),
+        thinkingExcerpts: context.thinkingExcerpts,
+        lastAssistantText: context.lastAssistantText,
+        lastAssistantPhase: context.lastAssistantPhase,
+        ...(previousLabels != null && { previousLabels }),
+        traceSeed,
+        charLimit,
+        /** Selects the EXECUTING agent's Langfuse metadata and, more
+         *  importantly, its tool-output redaction policy. Omitting it lets a
+         *  handoff's activity be traced and redacted under the default
+         *  agent's configuration, bypassing a stricter per-agent policy. */
+        ...(executingAgentId != null && { agentId: executingAgentId }),
+        /** The wiring always supplies one (the yaml `activityPrompt` when
+         *  set, else this repo's instruction). Falling through to the SDK's
+         *  built-in prompt would silently use a different register. */
+        ...((prompt ?? this.activityLabelPrompt) != null && {
+          prompt: prompt ?? this.activityLabelPrompt,
+        }),
+        chainOptions: {
+          signal,
+          callbacks: [{ handleLLMEnd, ...capturePrompt }],
+          configurable: {
+            thread_id: this.conversationId,
+            user_id: this.user ?? this.options.req?.user?.id,
+          },
+        },
+      });
+      return label ?? null;
+    } finally {
+      /** Safety net for a caller that did not defer (none in-tree): the old
+       *  inline accounting, still scope-gated. */
+      if (!usageDeferred) {
+        await recordUsage();
+      }
+    }
+  }
+
+  /**
+   * SDK bridge for parent phase summaries. Usage is returned as a deferred
+   * collector so the runtime can commit the durable label first and bill
+   * only summaries that actually became visible.
+   */
+  async generateActivityPhaseViaRun({
+    activities,
+    assistantContext,
+    closingTextPhase,
+    phaseIndex,
+    totalActivityCount,
+    status,
+    agentIds,
+    charLimit,
+    prompt,
+    signal,
+  }) {
+    if (typeof this.run?.generateActivityPhaseLabel !== 'function') {
+      return {};
+    }
+    const { provider, clientOptions, endpointTokenConfig, sameEndpoint } =
+      await this.resolveActivityPhaseLabelLLM();
+    const { handleLLMEnd, collected } = createMetadataAggregator();
+    let sdkPromptText;
+    const capturePrompt = {
+      handleLLMStart: (_llm, prompts) => {
+        sdkPromptText = Array.isArray(prompts) ? prompts.join('\n') : undefined;
+      },
+      handleChatModelStart: (_llm, messages) => {
+        try {
+          sdkPromptText = (messages ?? [])
+            .flat()
+            .map((message) =>
+              typeof message?.content === 'string'
+                ? message.content
+                : JSON.stringify(message?.content ?? ''),
+            )
+            .join('\n');
+        } catch {
+          // Providers with usage metadata do not need the estimate fallback.
+        }
+      },
+    };
+    let label;
+    try {
+      ({ label } = await this.run.generateActivityPhaseLabel({
+        provider,
+        clientOptions,
+        activities,
+        assistantContext,
+        closingTextPhase,
+        phaseIndex,
+        totalActivityCount,
+        status,
+        agentIds,
+        charLimit,
+        prompt,
+        sourceRunId: this.responseMessageId,
+        sourceTraceId: traceIdForMessage(this.responseMessageId),
+        responseId: this.responseMessageId,
+        traceSeed: `${this.responseMessageId}-activity-phase-${phaseIndex}`,
+        chainOptions: {
+          signal,
+          callbacks: [{ handleLLMEnd, ...capturePrompt }],
+          configurable: {
+            thread_id: this.conversationId,
+            user_id: this.user ?? this.options.req?.user?.id,
+            requestBody: { parentMessageId: this.parentMessageId },
+          },
+        },
+      }));
+    } catch (error) {
+      if (!signal?.aborted) {
+        logger.warn('[AgentClient] Activity phase generation failed', error);
+      }
+    }
+    return {
+      label,
+      collectUsage: async (completionText) =>
+        this.recordActivityLabelUsage(
+          collected,
+          clientOptions.model,
+          endpointTokenConfig,
+          sameEndpoint,
+          undefined,
+          provider,
+          () => ({ promptText: sdkPromptText ?? '', completionText: completionText ?? '' }),
+          'activity-phase',
+        ),
+    };
+  }
+
+  /** SDK bridge for one revision of a live reasoning-step title. */
+  async generateReasoningLabelViaRun({
+    visibleReasoning,
+    reasoningStepId,
+    revision,
+    status,
+    previousLabel,
+    agentId,
+    charLimit,
+    prompt,
+    signal,
+  }) {
+    return generateReasoningLabelRevision({
+      payload: {
+        visibleReasoning,
+        reasoningStepId,
+        revision,
+        status,
+        ...(previousLabel != null && { previousLabel }),
+        ...(agentId != null && { agentId }),
+        charLimit,
+        ...(prompt != null && { prompt }),
+        signal,
+      },
+      run: this.run,
+      resolveModel: () => this.resolveReasoningLabelLLM(),
+      sourceRunId: this.responseMessageId,
+      sourceTraceId: traceIdForMessage(this.responseMessageId),
+      responseId: this.responseMessageId,
+      sessionId: this.conversationId,
+      userId: this.user ?? this.options.req?.user?.id,
+      parentMessageId: this.parentMessageId,
+      recordUsage: ({
+        collectedMetadata,
+        model,
+        endpointTokenConfig,
+        sameEndpoint,
+        provider,
+        promptText,
+        completionText,
+      }) =>
+        this.recordActivityLabelUsage(
+          collectedMetadata,
+          model,
+          endpointTokenConfig,
+          sameEndpoint,
+          undefined,
+          provider,
+          () => ({ promptText, completionText }),
+          'reasoning-label',
+        ),
+      onError: (error) => logger.warn('[AgentClient] Reasoning label generation failed', error),
+    });
+  }
+
+  /** Bounded settle for in-flight label fills before finalization. On
+   *  timeout the label scope is closed and its abort controller fired, so a
+   *  straggler cannot mutate the saved response or emit into a dead job. */
+  async settleActivityLabels(timeoutMs = 3000) {
+    /** Detached even when nothing settled: the wiring attaches its abort
+     *  listener at BUILD time, and a segment can end without a single claim
+     *  (text-only, or handoff batches, which skip labels) — the early
+     *  return below would otherwise leave that listener accumulating across
+     *  HITL approval cycles on the shared job signal. Idempotent. */
+    const detachScopeListeners = () => {
+      for (const scope of this.activityLabelScopes ?? []) {
+        scope.detach?.();
+      }
+    };
+    const closeScopes = () => {
+      /** Close EVERY generation's scope: a pre-pause wiring's straggler must
+       *  stay closed even though a resume built a newer one. */
+      for (const scope of this.activityLabelScopes ?? []) {
+        scope.closed = true;
+        scope.abort.abort();
+      }
+    };
+    const deadline = Date.now() + timeoutMs;
+    while ((this.pendingActivityLabelFills?.length ?? 0) > 0) {
+      const pending = this.pendingActivityLabelFills;
+      this.pendingActivityLabelFills = [];
+      const remainingMs = Math.max(0, deadline - Date.now());
+      let timedOut = remainingMs === 0;
+      if (!timedOut) {
+        await settlePendingLabelFills(pending, remainingMs, () => {
+          timedOut = true;
+          closeScopes();
+        });
+      }
+      if (timedOut) {
+        closeScopes();
+        break;
+      }
+      /** A reasoning revision can synchronously enqueue its trailing final
+       *  revision from the settled task's `finally`; drain it under the same
+       *  deadline before any content reshaping can invalidate its index. */
+    }
+    detachScopeListeners();
+  }
+
+  /**
+   * Activity-label wiring. At each batch boundary the hook synchronously
+   * claims a live content slot (steering's index-offset pattern: push
+   * placeholder with deterministic counts, bump the shared offset so
+   * subsequent SDK indices land past it) and fills it when the fast-model
+   * label resolves. Both states reach the live client via the dedicated
+   * `on_activity_label` event; failures leave the counts-only part.
+   * @param {string | undefined} streamId
+   * @param {AbortSignal} abortSignal
+   * @param {import('@librechat/api').ReviewedDecisions} [decisions] - On a resumed run.
+   */
+  buildActivityLabelWiring(streamId, abortSignal, decisions) {
+    if (!canLabelTurn(this.options, streamId)) {
+      return undefined;
+    }
+    /** Per-endpoint opt-in via `activityLabel: true` in librechat.yaml,
+     *  resolved per field the same way the title options are (endpoints.all >
+     *  named endpoint > custom endpoint config). Custom endpoints live in the
+     *  `endpoints.custom` ARRAY, so their settings are only visible through
+     *  the matched entry — without it every custom endpoint reads as
+     *  disabled. */
+    const agentEndpoint = this.options.agent?.endpoint ?? '';
+    const appConfigForActivity = this.options.req?.config;
+    let customEndpointConfig;
+    try {
+      customEndpointConfig = getCustomEndpointConfig({
+        endpoint: agentEndpoint,
+        appConfig: appConfigForActivity,
+      });
+    } catch {
+      customEndpointConfig = undefined;
+    }
+    const activityConfig = resolveActivityConfig(
+      appConfigForActivity,
+      agentEndpoint,
+      customEndpointConfig,
+      /** The PUBLIC endpoint (`agents`): `initializeAgent` rewrites
+       *  `agent.endpoint` to the backing provider, so without this an
+       *  admin's `endpoints.agents.activityLabel: true` reads the
+       *  provider's block instead and the feature stays off. */
+      this.options.endpoint,
+    );
+    if (!activityConfig.enabled) {
+      return undefined;
+    }
+    this.activityLabelPrompt = activityConfig.prompt;
+    /**
+     * Mark the job so a resume can reconcile label gaps without probing
+     * content. Retried rather than fire-and-forget: this flag GATES that
+     * reconciliation, and it is a separate write from the durable label
+     * append — so a single lost write silently drops a label that the label
+     * content itself recorded perfectly well. One retry costs nothing at run
+     * setup and removes the only realistic way the gate goes stale.
+     */
+    /** Retained (not fire-and-forget): the RUN START awaits this persist
+     *  (chatCompletion/resumeCompletion, before processStream/resume), so
+     *  the flag is durable before any batch can claim a label — closing the
+     *  immediate-reconnect race WITHOUT delaying the claim-time reservation
+     *  emit, whose ordering against shifted SDK indices is load-bearing.
+     *  The chain settles on failure (warned retry), so a lost write can
+     *  never wedge run startup. */
+    this.activityLabelsMarkedPromise =
+      this.activityLabelsMarkedPromise ??
+      GenerationJobManager.markActivityLabels(streamId, this.jobCreatedAt).catch(() =>
+        GenerationJobManager.markActivityLabels(streamId, this.jobCreatedAt).catch(() => {
+          logger.warn(
+            `[AgentClient] Could not flag activity labels for ${streamId}; a label resolving during a resume gap may not be reconciled.`,
+          );
+        }),
+      );
+    /** SDK support probe (steering-style): the Run method and the formatter
+     *  replay skip ship together, so method presence is the capability. */
+    const sdkCapable = typeof Run?.prototype?.generateActivityLabel === 'function';
+    /** Label-scoped abort: fired when settle times out so a straggling
+     *  generation stops burning provider time for a finalized response.
+     *  Chained to the run signal so a user abort still cancels labels. */
+    /** Close state is PER WIRING, not per client: a HITL resume rebuilds the
+     *  wiring, and resetting a shared instance flag would re-open closures
+     *  from the pre-pause segment whose provider call ignored the abort.
+     *  Scopes are retained so settle closes every generation, past included. */
+    const labelScope = { closed: false, abort: new AbortController() };
+    this.activityLabelScopes = this.activityLabelScopes ?? [];
+    this.activityLabelScopes.push(labelScope);
+    /** Seed the usage sequence past the labels already on this response.
+     *  `runId` is the response message id, so a HITL resume — which builds a
+     *  NEW client for the SAME response — would otherwise restart at -1 and
+     *  the client's `runId:seq` deduper would discard the post-approval
+     *  label's usage as already counted. Each label generation is a single
+     *  non-streaming invoke, so one existing label part == one consumed seq. */
+    this.seedActivityLabelUsageSequence();
+    this.activityLabelAbort = labelScope.abort;
+    /** An abort CLOSES the scope, not just cancels the call. The rejected
+     *  generation still runs its catch and calls `fill(null)`; with the scope
+     *  merely aborted that fill would emit — and by then the next generation
+     *  may already own the stream, so the event would land an index from the
+     *  abandoned response onto the new one. */
+    const closeOnAbort = () => {
+      labelScope.closed = true;
+      labelScope.abort.abort();
+    };
+    if (abortSignal != null) {
+      if (abortSignal.aborted) {
+        closeOnAbort();
+      } else {
+        abortSignal.addEventListener('abort', closeOnAbort, { once: true });
+        /** Detached once this segment settles: HITL runs rebuild a wiring
+         *  per approval cycle on the SAME job signal, and `once` only
+         *  removes the listener if an abort actually fires — long
+         *  multi-approval runs would otherwise accumulate obsolete
+         *  closures toward the listener-limit warning. */
+        labelScope.detach = () => abortSignal.removeEventListener('abort', closeOnAbort);
+      }
+    }
+    /** Thin wrapper: slot claiming, lane stamping, emit ordering, and settle
+     *  tracking live in `createActivityLabelWiring` (packages/api, TS). */
+    return createActivityLabelWiring({
+      maxPerRun: activityConfig.maxPerRun,
+      charLimit: activityConfig.charLimit,
+      prompt: activityConfig.prompt,
+      abortSignal: labelScope.abort.signal,
+      decisions,
+      isClosed: () => labelScope.closed,
+      getContentParts: () => this.contentParts,
+      bumpIndexOffset: () => {
+        this.steerOffsetState.offset += 1;
+      },
+      /** Emits IMMEDIATELY — never sequenced behind the flag persist. The
+       *  claim has already bumped the shared index offset, so delaying the
+       *  reservation while shifted SDK chunks persist would let a
+       *  cross-instance reconnect reconstruct a hole, compact it, and have
+       *  the late label event overwrite the part that moved into its index.
+       *  Flag ordering is guaranteed upstream instead: run start awaits the
+       *  persist, so the flag is durable before any batch can claim. */
+      emitLabelEvent: (index, part) =>
+        GenerationJobManager.emitChunk(
+          streamId,
+          {
+            event: ActivityLabelEvents.ON_ACTIVITY_LABEL,
+            data: {
+              index,
+              part,
+              responseMessageId: this.responseMessageId,
+              conversationId: this.conversationId,
+            },
+          },
+          /** Label generation is detached and can outlive its generation, so
+           *  the emit is scoped to the epoch that claimed the index. Without
+           *  it a straggler from a replaced generation lands its old index on
+           *  the new response — invisibly, since an empty label renders
+           *  nothing — overwriting whatever occupies that slot. */
+          { durable: true, expectedCreatedAt: this.jobCreatedAt },
+        ),
+      trackPendingFill: (fillDone) => {
+        this.pendingActivityLabelFills = this.pendingActivityLabelFills ?? [];
+        this.pendingActivityLabelFills.push(fillDone);
+      },
+      resolveLLM: () => this.resolveActivityLabelLLM(),
+      /** Per-generation usage accounting for the direct fallback path;
+       *  the SDK bridge records its own via chainOptions callbacks. */
+      getInvokeCallbacks: () => {
+        const { handleLLMEnd, collected } = createMetadataAggregator();
+        return {
+          callbacks: [{ handleLLMEnd }],
+          collect: async (estimate) => {
+            const { provider, clientOptions, endpointTokenConfig, sameEndpoint } =
+              await this.resolveActivityLabelLLM();
+            await this.recordActivityLabelUsage(
+              collected,
+              clientOptions.model,
+              endpointTokenConfig,
+              sameEndpoint,
+              /** No scope gate — the hook invokes collect ONLY for a
+               *  COMMITTED fill (the billing authority), and a scope that
+               *  closes during the fill's durable emit must not let a
+               *  visible label escape its charge. Dropped fills never
+               *  reach this callback. */
+              undefined,
+              provider,
+              estimate,
+            );
+          },
+        };
+      },
+      ...(sdkCapable && {
+        generateLabel: (payload) => this.generateActivityLabelViaRun(payload),
+      }),
+    });
+  }
+
+  /** Builds the independently opt-in parent activity-phase collector. */
+  buildActivityPhaseWiring(streamId, abortSignal, initialSnapshot, decisions) {
+    if (
+      !canLabelTurn(this.options, streamId) ||
+      typeof Run?.prototype?.generateActivityPhaseLabel !== 'function'
+    ) {
+      return undefined;
+    }
+    const agentEndpoint = this.options.agent?.endpoint ?? '';
+    const appConfig = this.options.req?.config;
+    let customEndpointConfig;
+    try {
+      customEndpointConfig = getCustomEndpointConfig({ endpoint: agentEndpoint, appConfig });
+    } catch {
+      customEndpointConfig = undefined;
+    }
+    const phaseConfig = resolveActivityPhaseConfig(
+      appConfig,
+      agentEndpoint,
+      customEndpointConfig,
+      this.options.endpoint,
+    );
+    if (!phaseConfig.enabled) {
+      return undefined;
+    }
+
+    this.activityLabelsMarkedPromise =
+      this.activityLabelsMarkedPromise ??
+      GenerationJobManager.markActivityLabels(streamId, this.jobCreatedAt).catch(() =>
+        GenerationJobManager.markActivityLabels(streamId, this.jobCreatedAt).catch(() => {
+          logger.warn(
+            `[AgentClient] Could not flag activity phases for ${streamId}; a phase resolving during a resume gap may not be reconciled.`,
+          );
+        }),
+      );
+
+    const scope = { closed: false, abort: new AbortController() };
+    this.activityLabelScopes = this.activityLabelScopes ?? [];
+    this.activityLabelScopes.push(scope);
+    const closeOnAbort = () => {
+      scope.closed = true;
+      scope.abort.abort();
+    };
+    if (abortSignal != null) {
+      if (abortSignal.aborted) {
+        closeOnAbort();
+      } else {
+        abortSignal.addEventListener('abort', closeOnAbort, { once: true });
+        scope.detach = () => abortSignal.removeEventListener('abort', closeOnAbort);
+      }
+    }
+    this.seedActivityLabelUsageSequence();
+
+    const wiring = createActivityPhaseWiring({
+      maxPerRun: phaseConfig.maxPerRun,
+      charLimit: phaseConfig.charLimit,
+      prompt: phaseConfig.prompt,
+      initialSnapshot,
+      decisions,
+      abortSignal: scope.abort.signal,
+      isClosed: () => scope.closed,
+      getContentParts: () => this.contentParts,
+      getStepIndex: (stepId) => this.stepMap?.get(stepId)?.index,
+      bumpIndexOffset: () => {
+        this.steerOffsetState.offset += 1;
+      },
+      emitLabelEvent: (index, part) =>
+        GenerationJobManager.emitChunk(
+          streamId,
+          {
+            event: ActivityLabelEvents.ON_ACTIVITY_LABEL,
+            data: {
+              index,
+              part,
+              responseMessageId: this.responseMessageId,
+              conversationId: this.conversationId,
+            },
+          },
+          { durable: true, expectedCreatedAt: this.jobCreatedAt },
+        ),
+      trackPendingFill: (fillDone) => {
+        this.pendingActivityLabelFills = this.pendingActivityLabelFills ?? [];
+        this.pendingActivityLabelFills.push(fillDone);
+      },
+      generatePhase: (payload) => this.generateActivityPhaseViaRun(payload),
+    });
+    this.activityPhaseWiring = wiring;
+    return wiring;
+  }
+
+  /** Builds the independently opt-in live reasoning-label controller. */
+  buildReasoningLabelWiring(streamId, abortSignal, seedFromContent = false) {
+    if (
+      !canLabelTurn(this.options, streamId) ||
+      typeof Run?.prototype?.generateReasoningLabel !== 'function'
+    ) {
+      return undefined;
+    }
+    const agentEndpoint = this.options.agent?.endpoint ?? '';
+    const appConfig = this.options.req?.config;
+    let customEndpointConfig;
+    try {
+      customEndpointConfig = getCustomEndpointConfig({ endpoint: agentEndpoint, appConfig });
+    } catch {
+      customEndpointConfig = undefined;
+    }
+    const config = resolveReasoningLabelConfig(
+      appConfig,
+      agentEndpoint,
+      customEndpointConfig,
+      this.options.endpoint,
+    );
+    if (!config.enabled) {
+      return undefined;
+    }
+
+    const shouldMarkResumable = this.activityLabelsMarkedPromise == null;
+    const { wiring, scope, markedPromise } = createReasoningLabelHostWiring({
+      config,
+      seedFromContent,
+      abortSignal,
+      ...(shouldMarkResumable && {
+        markResumable: () => GenerationJobManager.markActivityLabels(streamId, this.jobCreatedAt),
+        onMarkFailure: () =>
+          logger.warn(
+            `[AgentClient] Could not flag reasoning labels for ${streamId}; an update resolving during a resume gap may not be reconciled.`,
+          ),
+      }),
+      getContentParts: () => this.contentParts,
+      getStepIndex: (stepId) => this.stepMap?.get(stepId)?.index,
+      emitEvent: (event, data) =>
+        GenerationJobManager.emitChunk(
+          streamId,
+          {
+            event,
+            data: {
+              ...data,
+              responseMessageId: this.responseMessageId,
+              conversationId: this.conversationId,
+            },
+          },
+          { durable: true, expectedCreatedAt: this.jobCreatedAt },
+        ),
+      trackPendingFill: (fillDone) => {
+        this.pendingActivityLabelFills = this.pendingActivityLabelFills ?? [];
+        this.pendingActivityLabelFills.push(fillDone);
+      },
+      generateLabel: (payload) => this.generateReasoningLabelViaRun(payload),
+    });
+    if (markedPromise != null) {
+      this.activityLabelsMarkedPromise = markedPromise;
+    }
+    this.activityLabelScopes = this.activityLabelScopes ?? [];
+    this.activityLabelScopes.push(scope);
+    this.seedActivityLabelUsageSequence();
+    this.reasoningLabelWiring = wiring;
+    return wiring;
+  }
+
+  /**
+   * `AgentClient` is not opinionated about vision requests, so we don't do anything here
+   * @param {MongoFile[]} attachments
+   */
+  checkVisionRequest() {}
+
+  getSaveOptions() {
+    let runOptions = {};
+    try {
+      runOptions = payloadParser(this.options) ?? {};
+    } catch (error) {
+      logger.error(
+        '[api/server/controllers/agents/client.js #getSaveOptions] Error parsing options',
+        getSafeErrorMetadata(error),
+      );
+    }
+
+    const agentsEConfig = this.options.req.config?.endpoints?.[EModelEndpoint.agents];
+    const topLevelAgents = [this.options.agent, ...(this.agentConfigs?.values() ?? [])];
+    const codeApprovalMode = resolvePersistedCodeApprovalMode({
+      requested: this.options.req.body.codeApprovalMode,
+      policies: collectAttachedCodeApprovalPolicies(topLevelAgents),
+      approvalsEnabled: agentsEConfig?.toolApproval?.enabled !== false,
+    });
+    const persistedCodeEnvironmentDecision = resolvePersistableCodeEnvironmentDecision({
+      conversationId: this.options.req.body.conversationId,
+      decision: readChatTurnState(this.options.req).codeEnvironment,
+      conversation: this.options.req.resolvedConversation,
+      requested: this.options.req.body,
+    });
+
+    return removeNullishValues(
+      Object.assign(
+        {
+          spec: this.options.spec,
+          iconURL: this.options.iconURL,
+          chatProjectId: this.options.req?.chatProjectContext?.projectId,
+          endpoint: this.options.endpoint,
+          agent_id: this.options.agent.id,
+          modelLabel: this.options.modelLabel,
+          resendFiles: this.options.resendFiles,
+          imageDetail: this.options.imageDetail,
+          /** The limit the request asked for, never `this.maxContextTokens`: that one is worked
+           *  out for this model, and saved it would hold for every model the chat moves to. */
+          maxContextTokens:
+            this.options.req.body.endpointOption?.model_parameters?.maxContextTokens,
+          codeApprovalMode,
+          ...persistedCodeEnvironmentDecision,
+        },
+        // TODO: PARSE OPTIONS BY PROVIDER, MAY CONTAIN SENSITIVE DATA
+        runOptions,
+      ),
+    );
+  }
+
+  getTurnConversationFields(options, conversationId, endpointOptions, context) {
+    const topLevelAgents = [options.agent, ...(this.agentConfigs?.values() ?? [])];
+    return {
+      ...super.getTurnConversationFields(
+        options,
+        conversationId,
+        includePrimedChatImageIds(endpointOptions, options.primedImageIds),
+        context,
+      ),
+      preservedFields: getCodeApprovalPreservedFields(
+        collectAttachedCodeApprovalPolicies(topLevelAgents),
+        options.req?.config?.endpoints?.[EModelEndpoint.agents]?.toolApproval?.enabled !== false,
+      ),
+      codeApprovalModeSince: getCodeApprovalModeSince(this),
+    };
+  }
+
+  /**
+   * Returns build message options. For AgentClient, agent-specific instructions
+   * are retrieved directly from agent objects in buildMessages, so this returns empty.
+   * @returns {Object} Empty options object
+   */
+  getBuildMessagesOptions() {
+    return {};
+  }
+
+  shouldDeferUserMessagePersistence() {
+    return (
+      (Array.isArray(this.modelBoundCurrentFiles) && this.modelBoundCurrentFiles.length > 0) ||
+      hasModelBoundContentProtection(
+        this.options.req?.config?.filters,
+        this.options.req?.config?.messageFilter?.pii,
+      )
+    );
+  }
+
+  /** Attachments alone defer only the message, so a new conversation still gets its row when
+   * the run starts, as it did before that deferral. A content policy holds back every write. */
+  shouldSeedDeferredConversation() {
+    return !hasModelBoundContentProtection(
+      this.options.req?.config?.filters,
+      this.options.req?.config?.messageFilter?.pii,
+    );
+  }
+
+  /** Legacy `messageFilter.pii` historically covered the restored branch
+   * before model-input construction and persistence. Retain that contract
+   * without scanning new source-aware filters before SDK pruning. */
+  assertStoredModelBoundContent() {
+    const legacyPii = this.options.req?.config?.messageFilter?.pii;
+    if (!hasModelBoundContentProtection(undefined, legacyPii)) {
+      return;
+    }
+    assertModelBoundContent({
+      onTraversalFailure: reportLocatorTraversalFailure,
+      legacyPii,
+      storedMessages: this.modelBoundStoredMessages,
+      privateTextTokens: getPrivateTextInspectionTokens(this.modelBoundStoredMessages ?? []),
+    });
+  }
+
+  /** Agent pruning and summarization happen inside the SDK after
+   * `buildMessages`, so BaseClient's post-build payload is not yet the final
+   * model selection. The fail-closed callback below enforces the exact payload
+   * at every chat-model call instead. */
+  assertBuiltModelBoundContent() {}
+
+  createModelBoundChatModelCallback(initialAdmission) {
+    const fileProjection = BaseClient.prototype.getModelBoundFileProjection.call(this);
+    const persistence = BaseClient.prototype.getModelBoundUserMessagePersistence.call(this);
+    return createModelBoundContentCallback(
+      {
+        onTraversalFailure: reportLocatorTraversalFailure,
+        filters: this.options.req?.config?.filters,
+        legacyPii: this.options.req?.config?.messageFilter?.pii,
+        storedMessages: this.modelBoundStoredMessages,
+        privateTextTokens: getPrivateTextInspectionTokens(this.modelBoundStoredMessages ?? []),
+        fileIdsBySourceMessageId: fileProjection.fileIdsBySourceMessageId,
+        resolvedFiles: fileProjection.resolvedFiles,
+        sourceFileProjectionOverflowed: fileProjection.overflowed,
+      },
+      getPrivateTextModelHooks(
+        this.options.req,
+        initialAdmission,
+        persistence?.start,
+        persistence?.cancel,
+        this.privateTextStart,
+      ),
+    );
+  }
+
+  createInitialModelBoundAdmissionCallback(startingAgentIds) {
+    const persistence = BaseClient.prototype.getModelBoundUserMessagePersistence.call(this);
+    const protectedAdmission = createPrivateTextInitialAdmissionCallback(this.options.req, {
+      agentIds: startingAgentIds,
+      start: persistence?.start,
+      cancel: persistence?.cancel,
+      onPersisted: this.privateTextStart,
+      signal: this.abortController?.signal,
+    });
+    if (protectedAdmission != null) {
+      return protectedAdmission;
+    }
+    if (persistence == null || !persistence.isPending() || startingAgentIds.length === 0) {
+      return undefined;
+    }
+    return createInitialModelBoundAdmissionCallback({
+      agentIds: startingAgentIds,
+      isActive: persistence.isPending,
+      onAllowed: persistence.start,
+    });
+  }
+
+  /**
+   *
+   * @param {TMessage} message
+   * @param {Array<MongoFile>} attachments
+   * @returns {Promise<Array<Partial<MongoFile>>>}
+   */
+  async addImageURLs(message, attachments, onMissingFile) {
+    const { files, image_urls } = await encodeAndFormat(
+      this.options.req,
+      attachments,
+      {
+        provider: this.options.agent.provider,
+        endpoint: this.options.endpoint,
+        agentEndpoint: this.options.agent.endpoint,
+        imageDetail: this.options.imageDetail,
+        onMissingFile,
+        onSentFile: noteSentFiles(message),
+      },
+      VisionModes.agents,
+    );
+    message.image_urls = image_urls.length ? image_urls : undefined;
+    return files;
+  }
+
+  getEventActorAgents() {
+    return collectReachableAgents([this.options.agent, ...(this.agentConfigs?.values() ?? [])]);
+  }
+
+  /**
+   * Resolves the committed Skill manifest and request-cached memory before the
+   * actor chooses warm versus rebuilt continuation. No message history is read.
+   *
+   * @param {import('@librechat/data-schemas').IAgentEventActorState | null} state
+   */
+  async prepareEventActorContext(state) {
+    if (state?.contextFingerprint == null) {
+      return undefined;
+    }
+    if (isMemoryAgentEnabled(this.options.req.config?.memory)) {
+      return undefined;
+    }
+    const storedManifest = Array.isArray(state.skillManifest) ? state.skillManifest : [];
+    if (storedManifest.length > MAX_AGENT_CONTEXT_SKILLS) {
+      return undefined;
+    }
+    let discoveredToolNames;
+    let summary;
+    let contextMeta;
+    let compactionSemanticIndex;
+    try {
+      discoveredToolNames = normalizeAgentEventActorDiscoveredTools(state.discoveredToolNames);
+      summary = normalizeAgentEventActorSummary(state.summary);
+      contextMeta = normalizeContextMeta(state.contextMeta);
+      compactionSemanticIndex = restoreCompactionSemanticIndexSnapshot(
+        state.compactionSemanticIndex,
+      );
+    } catch {
+      return undefined;
+    }
+
+    let skillPrimeResult = {};
+    if (storedManifest.length > 0) {
+      if (typeof this.options.primeInvokedSkills !== 'function') {
+        return undefined;
+      }
+      skillPrimeResult = await this.options.primeInvokedSkills(
+        [],
+        storedManifest.map((skill) => skill.name),
+      );
+      const resolvedManifest = [...(skillPrimeResult?.skillManifest ?? [])].sort((left, right) =>
+        left.id.localeCompare(right.id),
+      );
+      const expectedManifest = [...storedManifest].sort((left, right) =>
+        left.id.localeCompare(right.id),
+      );
+      if (JSON.stringify(resolvedManifest) !== JSON.stringify(expectedManifest)) {
+        return undefined;
+      }
+    }
+    this.eventActorSkillPrimeResult = skillPrimeResult;
+    this.eventActorDiscoveredToolNames = discoveredToolNames;
+    this.eventActorSummary = summary;
+    this.contextMeta = contextMeta;
+    this.compactionSemanticIndexSnapshot = compactionSemanticIndex;
+    const context = await this.getEventActorContext(storedManifest, discoveredToolNames);
+    const skillBodies = new Map(skillPrimeResult?.skills ?? []);
+    const rootAgentContext = this.eventActorAgentContextSources?.[0];
+    for (const skill of [
+      ...(rootAgentContext?.manualSkillPrimes ?? []),
+      ...(rootAgentContext?.alwaysApplySkillPrimes ?? []),
+    ]) {
+      if (typeof skill.name === 'string' && typeof skill.body === 'string') {
+        skillBodies.set(skill.name, skillPrimeBody(skill));
+      }
+    }
+    return {
+      ...context,
+      checkpointMessageOverlay: {
+        source: 'skill',
+        messages: buildAgentEventActorSkillMessages(skillBodies, this.getEventActorAgents()),
+      },
+    };
+  }
+
+  /**
+   * @param {Array<{id: string, name: string, version: number}>} [baseManifest]
+   */
+  async getEventActorContext(baseManifest = [], baseDiscoveredToolNames) {
+    const manifest = new Map(baseManifest.map((skill) => [skill.id, skill]));
+    for (const skill of this.eventActorAgentContextSources?.[0]?.manualSkillPrimes ?? []) {
+      if (!Number.isInteger(skill.version) || skill.version < 1 || typeof skill.body !== 'string') {
+        throw new Error('Manual Skill is missing semantic identity');
+      }
+      manifest.set(skill._id.toString(), {
+        id: skill._id.toString(),
+        name: skill.name,
+        version: skill.version,
+        contentDigest: createSkillContentDigest(skill.body),
+      });
+    }
+    for (const skill of this.eventActorSkillPrimeResult?.skillManifest ?? []) {
+      manifest.set(skill.id, skill);
+    }
+    for (const skill of this.options.invokedSkillIdentities?.values?.() ?? []) {
+      manifest.set(skill.id, skill);
+    }
+    if (manifest.size > MAX_AGENT_CONTEXT_SKILLS) {
+      throw new RangeError(`Event actor exceeds ${MAX_AGENT_CONTEXT_SKILLS} durable Skills`);
+    }
+    const skillManifest = [...manifest.values()].sort((left, right) =>
+      left.id.localeCompare(right.id),
+    );
+    const agents = this.getEventActorAgents();
+    const memory = await this.getEventActorMemorySnapshots(agents);
+    const agentsConfig = this.options.req.config?.endpoints?.[EModelEndpoint.agents];
+    const discoveredToolNames = normalizeAgentEventActorDiscoveredTools([
+      ...(baseDiscoveredToolNames ??
+        (this.eventActorContinuation === 'warm' ? (this.eventActorDiscoveredToolNames ?? []) : [])),
+      ...(this.run == null ? [] : getRunDiscoveredTools(this.run)),
+    ]);
+    /** Stamped where state is assembled, not where each source is read: a
+     *  summary inherited from the formatter arrives in the SDK's
+     *  `{ text, tokenCount }` shape, and persisting it unstamped would have the
+     *  next event refuse its own state and reload the whole history. */
+    const summary = createAgentEventActorSummary(
+      getLatestEventActorSummary(this.contentParts) ?? this.eventActorSummary,
+    );
+    this.eventActorSummary = summary;
+    const compactionSemanticIndex = createCompactionSemanticIndexProjection(
+      this.compactionSemanticIndexSnapshot,
+    );
+    return {
+      fingerprint: createInitializedAgentContextFingerprint({
+        agents: this.eventActorAgentContextSources ?? agents,
+        invokedSkills: skillManifest,
+        approvalPolicy: agentsConfig?.toolApproval,
+        retainedAnswers: resolveRetainedAnswersConfig(agentsConfig?.askUserQuestion),
+        memory,
+        discoveredToolNames,
+        checkpointerType: agentsConfig?.checkpointer?.type,
+        projectContextKey: getChatProjectContextKey(this.options.req?.chatProjectContext),
+      }),
+      skillManifest,
+      discoveredToolNames,
+      ...(summary == null ? {} : { summary }),
+      ...(this.contextMeta == null ? {} : { contextMeta: this.contextMeta }),
+      ...(compactionSemanticIndex == null ? {} : { compactionSemanticIndex }),
+    };
+  }
+
+  /**
+   * Seeds context meta captured at a pause (or from a parent response) into a
+   * rebuilt client. Malformed values are dropped rather than trusted.
+   * @param {unknown} contextMeta
+   */
+  /**
+   * Publishes the run's compact context state onto the job: the inherited seed
+   * before the run starts, then the live state after each pre-invoke context
+   * snapshot. A Stop or disconnect persists the response from job data alone, on
+   * whichever replica handles it, so callers await the publish ahead of the
+   * model call it describes. Ordering, deduplication, retries and failure
+   * handling live in the `packages/api` publisher; this is only the wiring.
+   * @param {{ live?: boolean }} [options] `live` marks a snapshot from the running
+   *   graph; the pre-run call publishes the inherited seed instead.
+   * @returns {Promise<void>}
+   */
+  publishRunContextMeta({ live = false } = {}) {
+    const streamId = readChatTurnState(this.options?.req).streamId;
+    if (!streamId) {
+      return Promise.resolve();
+    }
+    this.contextMetaPublisher ??= createContextMetaPublisher({
+      write: (contextMeta) =>
+        GenerationJobManager.updateMetadata(streamId, { contextMeta }, this.jobCreatedAt),
+      onFailure: (err) =>
+        logger.warn(
+          `[AgentClient] Failed to publish context meta for ${streamId}`,
+          getSafeErrorMetadata(err),
+        ),
+    });
+    const contextMeta = selectRunContextMetaToPublish({
+      live,
+      captured: captureRunContextMeta(this),
+      inherited: this.contextMeta,
+      hasPublished: this.contextMetaPublisher.hasPublished,
+      getEncoding: () => this.getEncoding(),
+    });
+    return contextMeta == null ? Promise.resolve() : this.contextMetaPublisher.publish(contextMeta);
+  }
+
+  seedContextMeta(contextMeta) {
+    try {
+      this.contextMeta = normalizeContextMeta(contextMeta);
+    } catch (err) {
+      logger.warn('[AgentClient] Ignoring malformed context meta', getSafeErrorMetadata(err));
+      this.contextMeta = undefined;
+    }
+    void this.publishRunContextMeta?.();
+  }
+
+  /** Every row `loadHistory` read this turn, held only until the retained
+   *  answers are built: the walk it returns stops at a checkpoint summary. */
+  onHistoryLoaded(rows) {
+    this.loadedHistoryRows = rows;
+  }
+
+  async loadHistory(conversationId, ...args) {
+    if (this.eventActorContinuation === 'warm') {
+      logger.debug('[AgentClient] Skipping durable history for compatible event actor', {
+        conversationId,
+      });
+      return [];
+    }
+    return super.loadHistory(conversationId, ...args);
+  }
+
+  async buildMessages(messages, parentMessageId, _buildOptions, opts) {
+    if (this.eventActorContinuation === 'cold') {
+      /** Compatibility was rejected after warm state preparation. Rebuild all
+       * non-checkpointed state from durable history, never from that stale head. */
+      this.eventActorSummary = undefined;
+      this.contextMeta = undefined;
+      this.compactionSemanticIndexSnapshot = undefined;
+    }
+    const orderedMessages = this.constructor.getMessagesForConversation({
+      messages,
+      parentMessageId,
+      summary: this.shouldSummarize,
+      omit: excludeAssistantPrefix,
+      ...createHistoryRowMapping(createMultiAgentMapper(this.options.agent, this.agentConfigs)),
+    });
+    /**
+     * Answers the user gave to earlier `ask_user_question` calls. Read from the
+     * rows before `messages` is narrowed to `orderedMessages`; when those rows
+     * stop short of the branch root (the history read stopped at a checkpoint
+     * summary, or a warm event-actor turn holds only its new event message) the
+     * module completes the branch from the rows that read already fetched, or
+     * through the stored-row query when there was no read. Rendered here,
+     * applied after SDK summary slicing in chatCompletion.
+     */
+    const retainedAnswersPromise = prepareRetainedAnswers({
+      messages,
+      parentMessageId,
+      storedRows: this.loadedHistoryRows,
+      getMessages: db.getMessages,
+      conversationId: this.conversationId,
+      userId: this.user ?? this.options.req.user?.id,
+      config: this.options.req.config?.endpoints?.[EModelEndpoint.agents]?.askUserQuestion,
+      encoding: this.getEncoding(),
+    });
+    this.loadedHistoryRows = undefined;
+
+    let payload;
+    /** @type {number | undefined} */
+    let promptTokens;
+    const modelBoundMemoryContexts = new Set();
+    const modelBoundFileContexts = new Set();
+
+    /** Normalize instruction fields before applying per-run context. */
+    const normalizeInstructions = (agent) => {
+      agent.instructions = agent.instructions?.trim() || undefined;
+      normalizeAdditionalInstructions(agent);
+      return agent;
+    };
+
+    /** Collect all runtime agents without promoting isolated subagents into the top-level graph. */
+    const agentsById = new Map();
+    const pendingAgents = [this.options.agent, ...(this.agentConfigs?.values() ?? [])];
+    for (let i = 0; i < pendingAgents.length; i++) {
+      const agent = pendingAgents[i];
+      if (!agent?.id || agentsById.has(agent.id)) {
+        continue;
+      }
+      agentsById.set(agent.id, normalizeInstructions(agent));
+      for (const subagent of agent.subagentAgentConfigs?.values() ?? []) {
+        pendingAgents.push(subagent);
+      }
+      for (const graph of agent.subagentGraphConfigs ?? []) {
+        pendingAgents.push(...graph.memberConfigs);
+      }
+    }
+    const allAgents = [...agentsById].map(([agentId, agent]) => ({ agent, agentId }));
+    const endpointsByAgentId = new Map(
+      allAgents.map(({ agent, agentId }) => [
+        agentId,
+        {
+          endpoint: agent.endpoint,
+          endpointType: agent === this.options.agent ? this.options.endpointType : undefined,
+        },
+      ]),
+    );
+    const dynamicToolContexts = getDynamicToolContexts(allAgents.map(({ agent }) => agent));
+    for (const context of dynamicToolContexts) {
+      modelBoundFileContexts.add(context);
+    }
+    for (const { agent } of allAgents) {
+      for (const attachment of [
+        ...(agent.attachments ?? []),
+        ...(agent.requestAttachments ?? []),
+        ...(agent.agentContextAttachments ?? []),
+      ]) {
+        if (attachment) {
+          modelBoundFileContexts.add(attachment);
+        }
+      }
+    }
+    const req = this.options.req;
+    /** Code a lazy subagent resolver reaches reads this, never `this.options`: a background
+     *  subagent can resolve one after `disposeClient` has cleared them. */
+    const scope = captureAgentTurnScope(this.options);
+    const resolveMCPConfig = createMCPConfigResolver(() => resolveConfigServers(req));
+    /**
+     * Memory authorization/loading and any needed MCP config do not depend on
+     * attachment hydration or prompt formatting. Start them before that work,
+     * but keep the existing context-application barrier below.
+     *
+     * Attach a rejection observer immediately because these operations may
+     * settle while request attachments are still being prepared. Awaiting the
+     * original promise later still propagates either error.
+     */
+    const sharedMemoryPromise = this.getSharedMemoryContext();
+    const earlySharedContextPromise = Promise.all([
+      sharedMemoryPromise,
+      prefetchMCPConfig(agentsById.values(), resolveMCPConfig),
+    ]);
+    void earlySharedContextPromise.catch(() => {});
+    assertModelBoundContent({
+      onTraversalFailure: reportLocatorTraversalFailure,
+      filters: this.options.req.config?.filters,
+      legacyPii: this.options.req.config?.messageFilter?.pii,
+      agents: allAgents.map(({ agent }) => agent),
+      files: [...modelBoundFileContexts],
+    });
+    const requestAttachmentsSource = this.options.attachments;
+    const requestAttachments = requestAttachmentsSource ? await requestAttachmentsSource : [];
+    const modelBoundRequestAttachments =
+      this.getModelBoundAttachmentsForEndpoint(requestAttachments);
+    const {
+      turn: turnAttachments,
+      turnModelBound: turnModelBoundAttachments,
+      carried: carriedAttachments,
+    } = splitCarriedAttachments({
+      attachments: requestAttachments,
+      modelBound: modelBoundRequestAttachments,
+      messageFiles: this.message_file_map,
+      latestMessageId: orderedMessages[orderedMessages.length - 1]?.messageId,
+    });
+    const retainedHistoricalFileContexts =
+      this.options.resendFiles === false
+        ? orderedMessages
+            .filter((message) => typeof message?.fileContext === 'string' && message.fileContext)
+            .map((message, index) => ({
+              file_id: `retained-file-context:${message.messageId ?? message.id ?? index}`,
+              source: FileSources.text,
+              type: 'text/plain',
+              text: message.fileContext,
+              bytes: Buffer.byteLength(message.fileContext, 'utf8'),
+            }))
+        : [];
+    const sharedAttachmentFiles = [
+      ...Object.values(this.message_file_map ?? {}).flat(),
+      ...(this.modelBoundHistoricalSteerFiles ?? []),
+      ...turnModelBoundAttachments,
+    ];
+    const sharedRunAttachmentIds = collectFileIds(sharedAttachmentFiles);
+    this.options.agentContextAttachmentsByAgentId = resolveScopedTurnAttachments({
+      agents: allAgents,
+      sharedConversationAgentIds: [this.options.agent.id, ...(this.agentConfigs?.keys() ?? [])],
+      resendFiles: this.options.resendFiles,
+      messages: orderedMessages,
+      historicalFiles: this.authorizedHistoricalFiles,
+      requestAttachments,
+      sharedRunAttachmentIds,
+      attachmentsByAgentId: this.options.agentContextAttachmentsByAgentId,
+      excluded: this.options.excludedFiles,
+    });
+    const scopedAttachmentMap = buildAgentScopedAttachmentMap({
+      agentIds: allAgents.map(({ agentId }) => agentId),
+      attachmentsByAgentId: this.options.agentContextAttachmentsByAgentId,
+      sharedRunAttachmentIds,
+      req: this.options.req,
+      endpoint: this.options.agent?.endpoint ?? this.options.endpoint ?? EModelEndpoint.agents,
+      endpointType: this.options.endpointType,
+      endpointsByAgentId,
+    });
+    this.turnSteerAttachmentHistory = undefined;
+    this.turnHistoricalAttachmentIds = collectTurnHistoricalIds({
+      historical: this.authorizedHistoricalFiles?.values() ?? sharedAttachmentFiles,
+      attachments: requestAttachments,
+      requested: this.options.currentRequestAttachments,
+    });
+    this.turnSharedAttachmentFiles = sharedAttachmentFiles;
+    this.turnAggregateOnlyAttachmentFiles = retainedHistoricalFileContexts;
+    this.turnScopedAttachmentsByAgentId = scopedAttachmentMap;
+    this.turnAttachmentEndpointsByAgentId = endpointsByAgentId;
+    assertAgentAttachmentTopology({
+      sharedAttachments: sharedAttachmentFiles,
+      historicalFileIds: this.turnHistoricalAttachmentIds,
+      scopedAttachmentsByAgentId: scopedAttachmentMap,
+      req: this.options.req,
+      endpoint: this.options.agent?.endpoint ?? this.options.endpoint,
+      endpointType: this.options.endpointType,
+      endpointsByAgentId,
+    });
+    const attachmentContextInjections = [...scopedAttachmentMap.values()].flat();
+    this.assertTurnAttachmentLimits(
+      [...sharedAttachmentFiles, ...retainedHistoricalFileContexts],
+      attachmentContextInjections,
+    );
+    /** @type {ReturnType<typeof buildAgentScopedContext>} */
+    let agentScopedContextPromise;
+    const startAgentScopedContext = () => {
+      const contextPromise = buildAgentScopedContext({
+        agentIds: allAgents.map(({ agentId }) => agentId),
+        attachmentsByAgentId: this.options.agentContextAttachmentsByAgentId,
+        sharedRunAttachmentIds,
+        sharedAttachments: sharedAttachmentFiles,
+        historicalFileIds: this.turnHistoricalAttachmentIds,
+        req: this.options.req,
+        endpoint: this.options.agent?.endpoint ?? this.options.endpoint ?? EModelEndpoint.agents,
+        endpointType: this.options.endpointType,
+        endpointsByAgentId,
+        tokenCountFn: (text) => countTokens(text),
+      });
+      void contextPromise.catch(() => {});
+      return contextPromise;
+    };
+
+    if (requestAttachmentsSource) {
+      const attachments = this.getProcessableAttachmentsForEndpoint(
+        turnAttachments,
+        turnModelBoundAttachments,
+      );
+      const latestMessage = orderedMessages[orderedMessages.length - 1];
+      this.modelBoundCurrentFiles = [...modelBoundRequestAttachments];
+
+      assertModelBoundContent({
+        onTraversalFailure: reportLocatorTraversalFailure,
+        filters: this.options.req.config?.filters,
+        files: modelBoundRequestAttachments,
+      });
+      for (const attachment of modelBoundRequestAttachments) {
+        if (attachment) {
+          modelBoundFileContexts.add(attachment);
+        }
+      }
+      /** Agent-scoped extraction only depends on the shared attachment IDs. */
+      agentScopedContextPromise = startAgentScopedContext();
+
+      if (this.message_file_map) {
+        this.message_file_map[latestMessage.messageId] = attachments;
+      } else {
+        this.message_file_map = {
+          [latestMessage.messageId]: attachments,
+        };
+      }
+
+      const [, files] = await Promise.all([
+        this.addFileContextToMessage(latestMessage, turnModelBoundAttachments),
+        this.processAttachments(latestMessage, attachments),
+      ]);
+
+      this.options.attachments = files.concat(carriedAttachments);
+    } else {
+      agentScopedContextPromise = startAgentScopedContext();
+    }
+
+    const attachmentTelemetryFiles = [
+      ...sharedAttachmentFiles,
+      ...retainedHistoricalFileContexts,
+      ...attachmentContextInjections,
+    ];
+    this.attachmentMemoryContext = {
+      req: this.options.req,
+      conversationId: this.conversationId,
+      messageId: orderedMessages[orderedMessages.length - 1]?.messageId,
+      attachments: attachmentTelemetryFiles,
+      countRepeatedExtractedText: true,
+    };
+    logAgentMemorySnapshot('before_context_assembly', this.attachmentMemoryContext);
+
+    /** Note: Bedrock uses legacy RAG API handling */
+    if (this.message_file_map && !isAgentsEndpoint(this.options.endpoint)) {
+      this.contextHandlers = createContextHandlers(
+        this.options.req,
+        orderedMessages[orderedMessages.length - 1].text,
+      );
+    }
+
+    /** @type {Record<number, number>} */
+    const indexTokenCountMap = {};
+    /** @type {Record<string, number>} */
+    const tokenCountMap = {};
+    let promptTokenTotal = 0;
+    const encoding = this.getEncoding();
+    const turnContextPromise = resolveTurnContext(
+      {
+        req: this.options.req,
+        agent: this.options.agent,
+        agents: this.agentConfigs?.values(),
+        messages: orderedMessages,
+        opts,
+        reusedUserMessage: this.reusedUserMessage,
+        memories: sharedMemoryPromise,
+        resolveMCPConfig,
+        readers: {
+          getMCPManager,
+          getMCPRegistry: getMCPServersRegistry,
+        },
+        conversationId: this.conversationId,
+        continuation: this.eventActorContinuation,
+        deferCurrent: this.contextHandlers != null,
+        maxContextTokens: this.maxContextTokens,
+        db,
+      },
+      this,
+    );
+    const history = createHistoryPrompt({
+      req: this.options.req,
+      messages: orderedMessages,
+      agents: agentsById.values(),
+      encoding,
+      countTokens: countFormattedMessageTokens,
+      userName: this.options?.name,
+      assistantName: this.options?.modelLabel,
+      isVisionModel: this.isVisionModel,
+    });
+
+    const formattedMessages = orderedMessages.map((message, i) => {
+      const {
+        message: formattedMessage,
+        stored,
+        prompt,
+        recounted,
+      } = history.format(message, i, this.message_file_map?.[message.messageId] ?? message.files);
+
+      /* If message has files, calculate image token cost */
+      if (this.message_file_map && this.message_file_map[message.messageId]) {
+        const attachments = this.message_file_map[message.messageId];
+        for (const file of attachments) {
+          /** See the source-selected historical-file enforcement above. */
+          if (file.embedded) {
+            this.contextHandlers?.processFile(file);
+            continue;
+          }
+          if (file.metadata?.codeEnvRef || file.metadata?.codeEnvRefs) {
+            continue;
+          }
+        }
+      }
+
+      message.tokenCount = stored;
+      indexTokenCountMap[i] = prompt;
+      promptTokenTotal += prompt;
+
+      if (message.messageId) {
+        tokenCountMap[message.messageId] = stored;
+      }
+
+      if (isEnabled(process.env.AGENT_DEBUG_LOGGING)) {
+        const role = message.isCreatedByUser ? 'user' : 'assistant';
+        const hasSummary =
+          Array.isArray(message.content) && message.content.some((p) => p && p.type === 'summary');
+        const suffix = hasSummary ? '[S]' : '';
+        const id = (message.messageId ?? message.id ?? '').slice(-8);
+        const recalced = recounted ? stored : null;
+        const promptRecalced = message.fileContext ? prompt : null;
+        logger.debug(
+          `[AgentClient] msg[${i}] ${role}${suffix} id=…${id} needsRecount=${recounted} recalced=${recalced} promptRecalced=${promptRecalced} tokens=${prompt}`,
+        );
+      }
+
+      return formattedMessage;
+    });
+
+    /**
+     * Native YouTube -> video understanding: when Google `url_context` is enabled
+     * (resolved to the native `urlContext` provider tool), inject any YouTube URLs
+     * from the latest user turn as Gemini `fileData` video parts. The URL Context
+     * tool cannot read YouTube, so this routes those links through the video path
+     * while other URLs still flow through `urlContext`. Done after token counting
+     * (video tokens are reported by the provider) and only on the LLM payload, so
+     * the memory copy and persisted message are untouched.
+     */
+    const latestOrdered = orderedMessages[orderedMessages.length - 1];
+    const latestFormatted = formattedMessages[formattedMessages.length - 1];
+    const videoContent =
+      latestOrdered?.isCreatedByUser === true
+        ? addYouTubeVideos({
+            agent: this.options.agent,
+            text: latestOrdered.text,
+            content: latestFormatted.content,
+          })
+        : undefined;
+    /** Google rejects an unusable video with a generic `INVALID_ARGUMENT` that names no cause,
+     *  so `#sendCompletion` can only attribute one by knowing this turn carried a video. */
+    this.injectedYouTubeVideo = videoContent != null;
+    if (videoContent) {
+      latestFormatted.content = videoContent;
+      /** The provider-native `fileData.fileUri` parts are injected after the
+       * earlier canonical-message preflight. Reinspect the exact transformed
+       * user payload so strict file policy cannot be skipped by a late media
+       * adapter. */
+      assertModelBoundContent({
+        onTraversalFailure: reportLocatorTraversalFailure,
+        filters: this.options.req.config?.filters,
+        legacyPii: this.options.req.config?.messageFilter?.pii,
+        submittedMessages: [{ role: 'user', content: latestFormatted.content }],
+        privateTextTokens: getPrivateTextInspectionTokens([latestOrdered]),
+      });
+    }
+
+    payload = formattedMessages;
+    this.modelBoundSteerFileIdsBySourceMessageId = new Map();
+    /** Persisted steer parts of past turns replay with their attachments and
+     *  quotes: one batched owner-scoped fetch, re-encoded per turn and
+     *  stamped as a transient `media` array (same resend semantics as
+     *  message files). Runs regardless of `resendFiles` because quote-bearing
+     *  parts must re-merge their excerpts every turn (mirroring
+     *  `prependQuotes` above); file encoding stays gated on the setting via
+     *  the flag. The stamp lands after the loop above finalized its counts,
+     *  so the re-encoded media (minus the text part the steer part already
+     *  counted) is folded into the budget here — large steered attachments
+     *  and quote blocks must shrink the window like any other resent media.
+     *  The synchronous collection keeps steer-free histories on the
+     *  zero-await path to the parallel context kickoff below, and the
+     *  collected targets feed the stamp directly so the history is scanned
+     *  once. */
+    const resendSteerFiles = this.options.resendFiles === true;
+    const steerStampTargets = collectSteerStampTargets(payload, resendSteerFiles, {
+      config: this.options.req?.config,
+    });
+    if (steerStampTargets.length > 0) {
+      const stamped = await stampSteerPartMedia({
+        client: this,
+        user: this.options.req?.user,
+        payload,
+        targets: steerStampTargets,
+        // addPreviousAttachments already fetched steer-part refs in its single
+        // per-turn historical-files query — no second round trip.
+        docsById: this.authorizedHistoricalReplayFiles ?? this.authorizedHistoricalFiles,
+        getFiles: db.getFiles,
+        resendFiles: resendSteerFiles,
+      });
+      for (const { sourceMessageId, fileIds } of stamped) {
+        if (typeof sourceMessageId !== 'string' || sourceMessageId.length === 0) {
+          continue;
+        }
+        const boundFileIds =
+          this.modelBoundSteerFileIdsBySourceMessageId.get(sourceMessageId) ?? new Set();
+        for (const fileId of fileIds ?? []) {
+          if (typeof fileId === 'string' && fileId.length > 0) {
+            boundFileIds.add(fileId);
+          }
+        }
+        if (boundFileIds.size > 0) {
+          this.modelBoundSteerFileIdsBySourceMessageId.set(sourceMessageId, boundFileIds);
+        }
+      }
+      for (const { index, media, steerText } of stamped) {
+        /** Count the FULL stamped content and subtract only the steer body
+         *  (already counted inside the assistant message): extracted file
+         *  context and merged quote blocks prepended into the text part must
+         *  hit the budget too, or large steered documents bypass pruning. */
+        const fullTokens = countFormattedMessageTokens({ role: 'user', content: media }, encoding);
+        const bodyTokens = steerText
+          ? countFormattedMessageTokens(
+              { role: 'user', content: [{ type: ContentTypes.TEXT, text: steerText }] },
+              encoding,
+            )
+          : 0;
+        const mediaTokens = Math.max(0, (fullTokens ?? 0) - (bodyTokens ?? 0));
+        if (Number.isFinite(mediaTokens) && mediaTokens > 0) {
+          indexTokenCountMap[index] = (indexTokenCountMap[index] ?? 0) + mediaTokens;
+          promptTokenTotal += mediaTokens;
+        }
+      }
+    }
+    /** After the steer stamp, which adds replayed steers' documents of its own. */
+    dedupeDocumentNames(payload, agentsById.values());
+    limitRequestPages(payload, agentsById.values());
+    const memoryPayload = history.memory(payload);
+    if (memoryPayload != null) {
+      /** The memory copy feeds `processMemory` through the same
+       *  `formatAgentMessages` replay, which reads `part.media`/`part.steer`
+       *  and ignores `part.quotes` — so a steer whose substance lives in its
+       *  quote must be quote-merged here too or memory extraction never sees
+       *  it. Quote merge only (`resendFiles: false`): file media is exactly
+       *  what the memory copy exists to exclude, and text-only stamps touch
+       *  no file fetch or encode. Runs after the fill above so late-built
+       *  copies are stamped too. */
+      const memorySteerTargets = collectSteerStampTargets(memoryPayload, false);
+      if (memorySteerTargets.length > 0) {
+        await stampSteerPartMedia({
+          client: this,
+          user: this.options.req?.user,
+          payload: memoryPayload,
+          targets: memorySteerTargets,
+          getFiles: db.getFiles,
+          resendFiles: false,
+        });
+      }
+    }
+    this.memoryPayload = memoryPayload;
+    /** Read by the skill learning gate: formatting drops what these rows read from outside. */
+    this.branchRows = orderedMessages;
+    messages = orderedMessages;
+    promptTokens = promptTokenTotal;
+
+    /**
+     * Build shared run context - applies to ALL agents in the run.
+     * Request attachment file context is already bound inline to the latest
+     * user message above; only side-channel context belongs here.
+     * Memory context is handled separately and applied per-agent based on config.
+     */
+    const [augmentedPrompt, [memories], agentScopedContext, turnContext] = await Promise.all([
+      this.contextHandlers?.createContext(),
+      earlySharedContextPromise,
+      agentScopedContextPromise,
+      turnContextPromise,
+    ]);
+    promptTokens += history.complete(
+      payload,
+      indexTokenCountMap,
+      augmentedPrompt,
+      turnContext?.ledger,
+    );
+
+    this.retainedAnswers = await retainedAnswersPromise;
+    promptTokens = getAgentPromptTokenEstimate(
+      promptTokens + this.retainedAnswers.tokenCount,
+      this.maxContextTokens,
+    );
+
+    /** Augmented prompt from RAG/context handlers */
+    this.augmentedPrompt = augmentedPrompt;
+    if (this.augmentedPrompt) {
+      modelBoundFileContexts.add(this.augmentedPrompt);
+    }
+
+    const readMemories = createMemoryReader({
+      req,
+      memories,
+      primary: this.options.agent,
+      getUserMemories: db.getUserMemories,
+      getFormattedMemories: db.getFormattedMemories,
+    });
+
+    const configuredContextAttachments = this.options.agentContextAttachmentsByAgentId;
+    const contextAttachments =
+      configuredContextAttachments instanceof Map
+        ? new Map(configuredContextAttachments)
+        : new Map(Object.entries(configuredContextAttachments ?? {}));
+    for (const { agent, agentId } of allAgents) {
+      if (
+        !contextAttachments.has(agentId) &&
+        Array.isArray(agent.agentContextAttachments) &&
+        agent.agentContextAttachments.length > 0
+      ) {
+        contextAttachments.set(agentId, agent.agentContextAttachments);
+      }
+    }
+    const attachmentLists =
+      contextAttachments instanceof Map ? [...contextAttachments.values()] : [];
+    for (const attachments of attachmentLists) {
+      for (const attachment of attachments ?? []) {
+        if (attachment) {
+          modelBoundFileContexts.add(attachment);
+        }
+      }
+    }
+    /** Preserve prompt token counts for graph formatting and pruning. */
+    this.indexTokenCountMap = indexTokenCountMap;
+
+    /** Extract contextMeta from the parent response (second-to-last in ordered chain;
+     *  last is the current user message). Seeds the pruner's calibration EMA for this run. */
+    const parentResponse =
+      orderedMessages.length >= 2 ? orderedMessages[orderedMessages.length - 2] : undefined;
+    /** Only a server-authored response may seed the run: a client-submitted
+     * row carries no trusted calibration or fading state. */
+    if (
+      parentResponse?.contextMeta &&
+      !parentResponse.isCreatedByUser &&
+      parentResponse.isUserSubmitted !== true
+    ) {
+      this.contextMeta = parentResponse.contextMeta;
+      /** Start the seed publish as soon as the parent's state is known: a Stop
+       * during the rest of setup must already find it on the job. */
+      void this.publishRunContextMeta?.();
+    }
+
+    const result = {
+      prompt: payload,
+      tokenCountMap,
+      promptTokens,
+      messages,
+    };
+
+    if (promptTokens >= 0 && typeof opts?.getReqData === 'function') {
+      opts.getReqData({ promptTokens });
+    }
+
+    /**
+     * Apply context to all agents.
+     * Stable agent/MCP instructions stay on `instructions`; shared runtime context
+     * is appended to `additional_instructions` as the dynamic system tail.
+     *
+     * NOTE: This intentionally mutates agent objects in place. The agentConfigs Map
+     * holds references to config objects that will be passed to the graph runtime.
+     */
+    const chatContext = createChatContext({
+      req,
+      readMemories,
+      resolveMCPConfig,
+      mcpManager: getMCPManager(),
+      shared: this.augmentedPrompt,
+      turnContext,
+    });
+    await Promise.all(
+      allAgents.map(async ({ agent, agentId }) => {
+        const files = agentScopedContext.get(agentId);
+        if (files) {
+          modelBoundFileContexts.add(files);
+        }
+        for (const memory of await chatContext.complete(agent, files)) {
+          modelBoundMemoryContexts.add(memory);
+        }
+      }),
+    );
+    applyTurnContextToAgents(turnContext, {
+      memories: modelBoundMemoryContexts,
+      files: modelBoundFileContexts,
+    });
+    this.modelBoundMemoryContexts = [...modelBoundMemoryContexts];
+    this.modelBoundFileContexts = [...modelBoundFileContexts];
+    assertModelBoundContent({
+      onTraversalFailure: reportLocatorTraversalFailure,
+      filters: this.options.req.config?.filters,
+      legacyPii: this.options.req.config?.messageFilter?.pii,
+      agents: allAgents.map(({ agent }) => agent),
+      memories: this.modelBoundMemoryContexts,
+      files: this.modelBoundFileContexts,
+    });
+
+    prepareLateChatAgents(this, [this.options.agent, ...(this.agentConfigs?.values() ?? [])], {
+      scope,
+      admit: chatContext.admit,
+      collect: collectLoadedAgents,
+      prepared: allAgents.map(({ agent }) => agent),
+      sharedFiles: sharedAttachmentFiles,
+      scopedFiles: attachmentContextInjections,
+      telemetryFiles: attachmentTelemetryFiles,
+      buildScopedContext: buildAgentScopedContext,
+    });
+
+    logAgentMemorySnapshot('after_context_assembly', this.attachmentMemoryContext);
+    return result;
+  }
+
+  /**
+   * Creates a promise that resolves with the memory promise result or undefined after a timeout
+   * @param {Promise<(TAttachment | null)[] | undefined>} memoryPromise - The memory promise to await
+   * @param {number} timeoutMs - Timeout in milliseconds (default: 3000)
+   * @returns {Promise<(TAttachment | null)[] | undefined>}
+   */
+  async awaitMemoryWithTimeout(memoryPromise, timeoutMs = 3000) {
+    if (!memoryPromise) {
+      return;
+    }
+
+    try {
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Memory processing timeout')), timeoutMs),
+      );
+
+      const attachments = await Promise.race([memoryPromise, timeoutPromise]);
+      return attachments;
+    } catch (error) {
+      if (error.message === 'Memory processing timeout') {
+        logger.warn('[AgentClient] Memory processing timed out after 3 seconds');
+      } else {
+        logger.error('[AgentClient] Error processing memory:', getSafeErrorMetadata(error));
+      }
+      return;
+    }
+  }
+
+  /**
+   * @returns {Promise<{ withKeys?: string; withoutKeys?: string } | undefined>}
+   */
+  async useMemory() {
+    const user = this.options.req.user;
+    if (!allowsAssistantSideEffects(this.options.req.config, user.personalization?.memories)) {
+      return;
+    }
+    const hasAccess = await checkAccess({
+      user,
+      permissionType: PermissionTypes.MEMORIES,
+      permissions: [Permissions.USE],
+      getRoleByName: db.getRoleByName,
+    });
+
+    if (!hasAccess) {
+      logger.debug(
+        `[api/server/controllers/agents/client.js #useMemory] User ${user.id} does not have USE permission for memories`,
+      );
+      return;
+    }
+    const appConfig = this.options.req.config;
+    const memoryConfig = appConfig.memory;
+    if (!memoryConfig || memoryConfig.disabled === true) {
+      return;
+    }
+
+    const userId = this.options.req.user.id + '';
+    /** Memory partition of the primary agent; undefined = shared personal pool */
+    const memoryAgentId = getMemoryAgentId(this.options.agent);
+    this.processMemory = undefined;
+
+    const memoryParams = {
+      req: this.options.req,
+      userId,
+      agentId: memoryAgentId,
+      getFormattedMemories: db.getFormattedMemories,
+    };
+
+    if (!runsMemoryStep(this.options.req, this.options.agent)) {
+      return loadRequestMemories(memoryParams);
+    }
+
+    /** @type {Agent} */
+    let prelimAgent;
+    const allowedProviders = new Set(
+      appConfig?.endpoints?.[EModelEndpoint.agents]?.allowedProviders,
+    );
+    try {
+      if (memoryConfig.agent?.id != null && memoryConfig.agent.id !== this.options.agent.id) {
+        prelimAgent = await loadAgent({
+          req: this.options.req,
+          agent_id: memoryConfig.agent.id,
+          endpoint: EModelEndpoint.agents,
+        });
+      } else if (memoryConfig.agent?.id != null) {
+        prelimAgent = this.options.agent;
+      } else if (
+        memoryConfig.agent?.id == null &&
+        memoryConfig.agent?.model != null &&
+        memoryConfig.agent?.provider != null
+      ) {
+        prelimAgent = { id: Constants.EPHEMERAL_AGENT_ID, ...memoryConfig.agent };
+      }
+    } catch (error) {
+      logger.error(
+        '[api/server/controllers/agents/client.js #useMemory] Error loading agent for memory',
+        getSafeErrorMetadata(error),
+      );
+    }
+
+    if (!prelimAgent) {
+      return;
+    }
+
+    /** Forward the same `execute_code` capability gate the chat flow uses —
+     *  memory agents are unlikely to list `execute_code`, but if one does,
+     *  Phase 8 relies on this flag to expand the string into
+     *  `bash_tool` + `read_file` (pre-Phase 8 the legacy `execute_code`
+     *  tool registered unconditionally; without this passthrough the
+     *  memory path would silently lose code-execution tooling). */
+    const memoryCapabilities = new Set(appConfig?.endpoints?.[EModelEndpoint.agents]?.capabilities);
+    const memoryCodeEnabled = memoryCapabilities.has(AgentCapabilities.execute_code);
+    /** Same pairing as the chat initializers: the capability is the deployment
+     *  switch, the grant is the role's. Skipped when the capability is off, so a
+     *  deployment without code execution adds no role read to the shared memory
+     *  context. Request-memoized otherwise, so it joins the lookup the tool
+     *  loader already made. */
+    const memoryToolGrants = memoryCodeEnabled
+      ? await resolveToolRoleGrants({
+          req: this.options.req,
+          getRoleByName: db.getRoleByName,
+          context: 'memoryAgent',
+        })
+      : null;
+    const initializing = initializeAgent(
+      {
+        req: this.options.req,
+        res: this.options.res,
+        agent: prelimAgent,
+        allowedProviders,
+        endpointOption: {
+          endpoint: !isEphemeralAgentId(prelimAgent.id)
+            ? EModelEndpoint.agents
+            : memoryConfig.agent?.provider,
+        },
+        codeEnvAvailable: memoryCodeEnabled && memoryToolGrants?.runCode === true,
+        statefulSessionsAvailable: memoryCapabilities.has(AgentCapabilities.stateful_code_sessions),
+        useChatProjectContext: false,
+        /** A saved memory agent may itself link its instructions to a native
+         *  prompt group; without a resolver `initializeAgent` falls back to
+         *  empty instructions for it. This path never counts a generation —
+         *  it primes memory extraction, not a model-facing turn the user
+         *  asked for. */
+        resolveLinkedInstructions: getLinkedInstructionsResolver(),
+        recordLinkedPromptUsage: false,
+      },
+      {
+        getProjectFiles: db.getProjectFiles,
+        getFiles: db.getFiles,
+        adoptLegacySearchEmbeddings: db.adoptLegacySearchEmbeddings,
+        hasEntityEmbeddings,
+        getUserKey: db.getUserKey,
+        getConvoFiles: db.getConvoFiles,
+        getConvoExcludedFiles: db.getConvoExcludedFiles,
+        getAccessibleMcpServerNames,
+        getAccessibleMCPServers,
+        recordFilesUsage: db.recordFilesUsage,
+        getUserKeyValues: db.getUserKeyValues,
+        getToolFilesByIds: db.getToolFilesByIds,
+        getCodeGeneratedFiles: db.getCodeGeneratedFiles,
+        filterFilesByAgentAccess,
+        uploadRegistry: require('~/server/services/Files/Code/uploads').uploadRegistry,
+        getRoleByName: db.getRoleByName,
+      },
+    );
+
+    const { agent, memories } = await resolveMemoryAgent(initializing, memoryParams);
+    if (!agent) {
+      return memories;
+    }
+
+    const llmConfig = Object.assign(
+      {
+        provider: agent.provider,
+        model: agent.model,
+      },
+      agent.model_parameters,
+    );
+
+    /** @type {import('@librechat/api').MemoryConfig} */
+    const config = {
+      validKeys: memoryConfig.validKeys,
+      instructions: getMemoryAgentInstructions(agent),
+      llmConfig,
+      tokenLimit: memoryConfig.tokenLimit,
+    };
+
+    const messageId = this.responseMessageId + '';
+    const conversationId = this.conversationId + '';
+    const streamId = readChatTurnState(this.options.req).streamId || null;
+    const [withoutKeys, processMemory] = await createMemoryProcessor({
+      userId,
+      agentId: memoryAgentId,
+      config,
+      appConfig: this.options.req.config,
+      isTemporary: isTemporaryTurn(this.options.req),
+      traceContext: buildTraceContext(this.options),
+      filters: this.options.req.config?.filters,
+      messageId,
+      streamId,
+      jobCreatedAt: this.jobCreatedAt,
+      conversationId,
+      memoryMethods: {
+        setMemory: db.setMemory,
+        deleteMemory: db.deleteMemory,
+        getUserMemories: db.getUserMemories,
+        getFormattedMemories: db.getFormattedMemories,
+      },
+      req: this.options.req,
+      res: this.options.res,
+      user: createSafeUser(this.options.req.user),
+      primaryAgent: createSafeAgent(this.options.agent),
+      tenantId: resolveRequestTenantId(this.options.req),
+    });
+
+    this.processMemory = processMemory;
+    let withKeys = withoutKeys;
+    try {
+      ({ withKeys } = await getRequestMemories({
+        req: this.options.req,
+        userId,
+        agentId: memoryAgentId,
+        getFormattedMemories: db.getFormattedMemories,
+      }));
+    } catch (error) {
+      logger.error(
+        '[api/server/controllers/agents/client.js #useMemory] Error loading keyed memories',
+        getSafeErrorMetadata(error),
+      );
+    }
+    return { withKeys, withoutKeys };
+  }
+
+  /** Reuses the exact memory authorization/load promise for planning and prompt construction. */
+  getSharedMemoryContext() {
+    this.memoryContextPromise ??= this.useMemory();
+    return this.memoryContextPromise;
+  }
+
+  /**
+   * Returns the model-bound memory snapshots needed for event-actor compatibility.
+   * The request-scoped memory cache makes this the same read used by buildMessages.
+   *
+   * @param {Array<import('@librechat/api').InitializedAgent>} agents
+   * @returns {Promise<Array<{scope: string, withKeys?: string, withoutKeys?: string}>>}
+   */
+  async getEventActorMemorySnapshots(agents) {
+    return readMemorySnapshots({
+      agents,
+      req: this.options.req,
+      primary: this.options.agent,
+      memories: await this.getSharedMemoryContext(),
+      getFormattedMemories: db.getFormattedMemories,
+    });
+  }
+
+  /**
+   * Filters out image URLs from message content
+   * @param {BaseMessage} message - The message to filter
+   * @returns {BaseMessage} - A new message with image URLs removed
+   */
+  filterImageUrls(message) {
+    if (!message.content || typeof message.content === 'string') {
+      return message;
+    }
+
+    if (Array.isArray(message.content)) {
+      const filteredContent = message.content.filter(
+        (part) => part.type !== ContentTypes.IMAGE_URL,
+      );
+
+      if (filteredContent.length === 1 && filteredContent[0].type === ContentTypes.TEXT) {
+        const MessageClass = message.constructor;
+        return new MessageClass({
+          content: filteredContent[0].text,
+          additional_kwargs: message.additional_kwargs,
+        });
+      }
+
+      const MessageClass = message.constructor;
+      return new MessageClass({
+        content: filteredContent,
+        additional_kwargs: message.additional_kwargs,
+      });
+    }
+
+    return message;
+  }
+
+  /**
+   * @param {BaseMessage[]} messages
+   * @param {import('@librechat/api').TurnToolApproval} [approval]
+   * @returns {Promise<void | (TAttachment | null)[]>}
+   */
+  async runMemory(messages, approval) {
+    try {
+      await requirePrivateTextAdmission(this.options.req, this.abortController?.signal);
+      if (this.processMemory == null) {
+        return;
+      }
+      const appConfig = this.options.req.config;
+      const memoryConfig = appConfig.memory;
+      const messageWindowSize = memoryConfig?.messageWindowSize ?? 5;
+
+      /**
+       * Strip skill-primed meta messages before memory extraction. The primes
+       * sit next to the latest user message and carry large SKILL.md bodies,
+       * so letting them into the window would crowd out real chat turns and
+       * pollute extracted memories with synthetic instruction content the
+       * user never typed.
+       */
+      const chatMessages = messages.filter((m) => !isSkillPrimeMessage(m));
+      const messagesToProcess = selectMemoryWindow(chatMessages, messageWindowSize);
+      const filteredMessages = messagesToProcess.map((msg) => this.filterImageUrls(msg));
+      const bufferString = getBufferString(filteredMessages);
+      const configuredMaxInputTokens = Number.isFinite(memoryConfig?.maxInputTokens)
+        ? Math.floor(memoryConfig.maxInputTokens)
+        : undefined;
+      const maxInputTokens =
+        configuredMaxInputTokens != null && configuredMaxInputTokens > 0
+          ? configuredMaxInputTokens
+          : DEFAULT_MEMORY_MAX_INPUT_TOKENS;
+      const maxInputChars = maxInputTokens * MEMORY_INPUT_CHARS_PER_TOKEN;
+      const isCharTruncated = bufferString.length > maxInputChars;
+      const memoryInput = `# Current Chat:\n\n${
+        isCharTruncated
+          ? `[Earlier chat content omitted due to memory input limit]\n\n${bufferString.slice(
+              -maxInputChars,
+            )}`
+          : bufferString
+      }`;
+      const {
+        text: limitedMemoryInput,
+        tokenCount,
+        wasTruncated,
+      } = await processTextWithTokenLimit({
+        text: memoryInput,
+        tokenLimit: maxInputTokens,
+        tokenCountFn: (text) => countTokens(text),
+        preserve: 'end',
+      });
+      if (isCharTruncated || wasTruncated) {
+        logger.warn('[MemoryAgent] Memory input truncated before processing', {
+          tokenCount,
+          messageId: this.responseMessageId,
+          conversationId: this.conversationId,
+          maxInputTokens,
+          wasTruncated,
+          maxInputChars,
+          originalLength: bufferString.length,
+        });
+      }
+      const bufferMessage = new HumanMessage(limitedMemoryInput);
+      return await this.processMemory(
+        [bufferMessage],
+        filteredMessages,
+        getPrivateTextInspectionTokens(this.modelBoundStoredMessages ?? []),
+        this.abortController?.signal,
+        approval,
+      );
+    } catch (error) {
+      logger.error('Memory Agent failed to process memory', getSafeErrorMetadata(error));
+    }
+  }
+
+  /** @type {sendCompletion} */
+  async sendCompletion(payload, opts = {}) {
+    await this.chatCompletion({
+      payload,
+      onProgress: opts.onProgress,
+      userMCPAuthMap: opts.userMCPAuthMap,
+      abortController: opts.abortController,
+    });
+
+    const completion = filterMalformedContentParts(this.contentParts);
+    if (this.isCompactionTurn()) {
+      markCompactionOutcome(completion, {
+        aborted: this.abortController?.signal?.aborted === true,
+      });
+    }
+    const metadata = this.buildResponseMetadata();
+    return metadata ? { completion, metadata } : { completion };
+  }
+
+  /** A manual compaction runs the graph summarize-only: the summary is the response. */
+  isCompactionTurn() {
+    return this.options?.req?.body?.compact === true;
+  }
+
+  /**
+   * Assembles the response message `metadata`: Vertex thought signatures plus
+   * the persisted context breakdown (Part A) and the usage/cost rollup (Part B),
+   * which rebuild the gauge breakdown and branch/total cost across reloads.
+   * Returns undefined when nothing was captured.
+   * @returns {{
+   *   thoughtSignatures?: import('@librechat/api').GoogleThoughtSignatures,
+   *   contextUsage?: import('librechat-data-provider').TContextUsageEvent,
+   *   usage?: import('librechat-data-provider').TResponseUsage,
+   * } | undefined}
+   */
+  buildResponseMetadata() {
+    /** @type {{
+     *   thoughtSignatures?: import('@librechat/api').GoogleThoughtSignatures,
+     *   contextUsage?: import('librechat-data-provider').TContextUsageEvent,
+     *   usage?: import('librechat-data-provider').TResponseUsage,
+     *   promptCacheReset?: string[],
+     *   mcpRefused?: string[],
+     * }} */
+    const metadata = {};
+    const signatures = this.collectedThoughtSignatures;
+    if (signatures && Object.keys(signatures).length > 0) {
+      metadata.thoughtSignatures = signatures;
+    }
+    Object.assign(
+      metadata,
+      buildUsageRecord({
+        sink: this.contextUsageSink,
+        events: this.usageEmitSink ?? [],
+        encoding: this.getEncoding(),
+        contentParts: this.contentParts,
+        maxCountChars:
+          this.options?.req?.config?.endpoints?.[EModelEndpoint.agents]?.maxRetainedToolCountChars,
+        stoppedAtToolLimit: this.stepLimitReached === true,
+      }),
+    );
+    Object.assign(metadata, this.turnContextMetadata, getMCPNote(this.options?.req));
+    return Object.keys(metadata).length > 0 ? metadata : undefined;
+  }
+
+  /**
+   * Charges collected usage; see `CollectedCharge` in `@librechat/api` for the parameters.
+   * @param {import('@librechat/api').CollectedCharge & {
+   *   collectedUsage?: UsageMetadata[];
+   *   updateStreamUsage?: boolean;
+   * }} params
+   */
+  async recordCollectedUsage({
+    collectedUsage = this.collectedUsage,
+    /**
+     * Whether this recording owns `getStreamUsage()`. Only the PRIMARY
+     * generation does. Secondary usage (activity labels) must still be
+     * billed, but writing it here would hand `BaseClient` the label's token
+     * counts as the assistant response's authoritative total — and because
+     * the primary call returns early when it collected nothing, the wrong
+     * value would never be replaced, suppressing the text-based token
+     * fallback and leaving the real generation unbilled.
+     */
+    updateStreamUsage = true,
+    ...charge
+  }) {
+    const params = collectedUsageParams(turnUsage(this), { ...charge, collectedUsage });
+    const result = await recordCollectedUsage(usageDeps(db), params);
+    if (result && updateStreamUsage) {
+      this.usage = result;
+    }
+  }
+
+  /**
+   * Get stream usage as returned by this client's API response.
+   * @returns {UsageMetadata} The stream usage object.
+   */
+  getStreamUsage() {
+    return this.usage;
+  }
+
+  /**
+   * The subagent usage emitter for {@link createSubagentUsageSink}; see
+   * `createSubagentUsageEmitter` in `@librechat/api`.
+   * @param {AppConfig} [appConfig]
+   * @returns {((usage: UsageMetadata) => Promise<void>) | undefined}
+   */
+  buildSubagentUsageEmitter(appConfig) {
+    return createSubagentUsageEmitter({
+      caller: this.options.req,
+      res: this.options.res,
+      appConfig,
+      responseMessageId: this.responseMessageId,
+      jobCreatedAt: this.jobCreatedAt,
+      sink: this.usageEmitSink,
+      pending: this.pendingSubagentEmits,
+      seq: this.subagentUsageSeq,
+      rates: this.options,
+      jobs: GenerationJobManager,
+      send: sendEvent,
+      methods: db,
+    });
+  }
+
+  /**
+   * Detached children may outlive the parent turn's one-time billing flush.
+   * Bill each detached model call on the SDK's awaited usage path; foreground
+   * children continue to batch with the parent turn.
+   * @param {AppConfig['balance']} balance
+   * @param {AppConfig['transactions']} transactions
+   * @returns {(usage: UsageMetadata) => Promise<void>}
+   */
+  buildDetachedSubagentUsageRecorder(balance, transactions) {
+    return createDetachedSubagentUsageRecorder(
+      detachedUsageDeps(db),
+      detachedUsageParams(turnUsage(this), balance, transactions),
+    );
+  }
+
+  /**
+   * @param {TMessage} responseMessage
+   * @returns {number}
+   */
+  getTokenCountForResponse({ content }) {
+    return countFormattedMessageTokens({ role: 'assistant', content }, this.getEncoding());
+  }
+
+  /**
+   * @param {object} params
+   * @param {string | ChatCompletionMessageParam[]} params.payload
+   * @param {Record<string, Record<string, string>>} [params.userMCPAuthMap]
+   * @param {AbortController} [params.abortController]
+   */
+  /**
+   * @deprecated Agent Chain — strip hidden intermediate sequential-agent content
+   * before persistence, keeping only the last non-label part + tool_call parts.
+   * Parent activity markers can be appended after the final answer, so physical
+   * array order alone cannot identify the response output that must survive.
+   */
+  applyHideSequentialOutputsFilter() {
+    if (!this.options.agent?.hide_sequential_outputs || !Array.isArray(this.contentParts)) {
+      return;
+    }
+    let lastOutputIndex = -1;
+    for (let index = this.contentParts.length - 1; index >= 0; index -= 1) {
+      const part = this.contentParts[index];
+      if (part != null && part.type !== ContentTypes.ACTIVITY_LABEL) {
+        lastOutputIndex = index;
+        break;
+      }
+    }
+    this.contentParts = this.contentParts.filter(
+      (part, index) =>
+        index === lastOutputIndex ||
+        part.type === ContentTypes.TOOL_CALL ||
+        // Steer parts are user speech, not intermediate agent output — dropping
+        // one would erase the user's words from the persisted turn.
+        part.type === ContentTypes.STEER ||
+        // Activity labels summarize the hidden intermediate outputs — exactly
+        // the affordance hide_sequential_outputs wants to keep visible.
+        part.type === ContentTypes.ACTIVITY_LABEL ||
+        part.tool_call_ids,
+    );
+  }
+
+  /**
+   * Rebase parent activity bounds after completion-time content reshaping.
+   * Object identity links retained parts back to their pre-reshape positions,
+   * so prepended skill cards cannot enter a phase and a filtered-away leading
+   * reasoning part advances the bound to the first retained child.
+   *
+   * Both arrays may be sparse: the aggregator writes parts at provider-source
+   * indexes, which can skip slots. Holes must not enter the identity map — a
+   * hole reads as `undefined`, and one `undefined` key would falsely match
+   * every hole in `previousParts` as a retained part.
+   *
+   * @param {Array<import('librechat-data-provider').ContentPart | null | undefined>} previousParts
+   */
+  rebaseActivityPhaseBounds(previousParts) {
+    if (!Array.isArray(previousParts) || !Array.isArray(this.contentParts)) {
+      return;
+    }
+    /** Preserve sparse coordinates when completion did not actually reshape
+     *  the content. A phase can reserve a leading hole for a tool part whose
+     *  SDK event lands after the phase closes; scanning retained identities
+     *  in an unchanged array would skip that hole and move the bound past the
+     *  delayed tool before it arrives. */
+    const previousDefinedIndexes = Object.keys(previousParts)
+      .map(Number)
+      .filter((index) => previousParts[index] != null);
+    const currentDefinedIndexes = Object.keys(this.contentParts)
+      .map(Number)
+      .filter((index) => this.contentParts[index] != null);
+    if (previousParts.length === this.contentParts.length) {
+      const unchanged =
+        previousDefinedIndexes.length === currentDefinedIndexes.length &&
+        previousDefinedIndexes.every(
+          (index, position) =>
+            index === currentDefinedIndexes[position] &&
+            previousParts[index] === this.contentParts[index],
+        );
+      if (unchanged) {
+        return;
+      }
+    }
+    const retainedIndexes = new Map();
+    for (const index of currentDefinedIndexes) {
+      const part = this.contentParts[index];
+      if (part != null) {
+        retainedIndexes.set(part, index);
+      }
+    }
+    const previousIndexesByPart = new Map();
+    for (const index of previousDefinedIndexes) {
+      const part = previousParts[index];
+      if (part != null) {
+        previousIndexesByPart.set(part, index);
+      }
+    }
+    for (const markerIndex of currentDefinedIndexes) {
+      const marker = this.contentParts[markerIndex];
+      if (
+        marker?.type !== ContentTypes.ACTIVITY_LABEL ||
+        marker.activity_label_type !== 'phase' ||
+        typeof marker.activity_start_index !== 'number'
+      ) {
+        continue;
+      }
+      const previousMarkerIndex = previousIndexesByPart.get(marker);
+      if (previousMarkerIndex == null) {
+        continue;
+      }
+      const previousStartIndex = Math.min(
+        previousMarkerIndex,
+        Math.max(0, marker.activity_start_index),
+      );
+      const hasExplicitEnd = typeof marker.activity_end_index === 'number';
+      const previousEndIndex = hasExplicitEnd
+        ? Math.max(previousStartIndex, Math.min(previousMarkerIndex, marker.activity_end_index))
+        : previousMarkerIndex;
+      let nextStartIndex = markerIndex;
+      let nextEndIndex = markerIndex;
+      let foundRetainedPart = false;
+      for (const index of previousDefinedIndexes) {
+        if (index < previousStartIndex || index >= previousEndIndex) {
+          continue;
+        }
+        const retainedIndex = retainedIndexes.get(previousParts[index]);
+        if (retainedIndex != null && retainedIndex < markerIndex) {
+          if (!foundRetainedPart) {
+            nextStartIndex = retainedIndex;
+            nextEndIndex = retainedIndex + 1;
+            foundRetainedPart = true;
+          } else {
+            nextStartIndex = Math.min(nextStartIndex, retainedIndex);
+            nextEndIndex = Math.min(markerIndex, Math.max(nextEndIndex, retainedIndex + 1));
+          }
+        }
+      }
+      if (!foundRetainedPart && hasExplicitEnd) {
+        for (const index of previousDefinedIndexes) {
+          if (index < previousEndIndex || index >= previousMarkerIndex) {
+            continue;
+          }
+          const retainedIndex = retainedIndexes.get(previousParts[index]);
+          if (retainedIndex != null && retainedIndex < markerIndex) {
+            nextStartIndex = retainedIndex;
+            nextEndIndex = retainedIndex;
+            break;
+          }
+        }
+      }
+      marker.activity_start_index = nextStartIndex;
+      if (hasExplicitEnd) {
+        marker.activity_end_index = Math.max(nextStartIndex, nextEndIndex);
+      }
+    }
+  }
+
+  /** Finalize only a completed root run; HITL interruptions retain their snapshot for resume. */
+  completeActivityPhase(run, activityPhase) {
+    if (typeof run?.getInterrupt === 'function' && run.getInterrupt()?.payload) {
+      return;
+    }
+    activityPhase?.complete?.();
+  }
+
+  /** Returns the exact staged approval envelope the SDK signs into a suspension. */
+  readEventActorSuspension() {
+    const staged = this.stagedApproval;
+    if (staged == null || this.eventActorInvocationId == null) {
+      return undefined;
+    }
+    return {
+      actionId: staged.pendingAction.actionId,
+      jobCreatedAt: this.jobCreatedAt,
+      interrupt: {
+        id: staged.interruptId,
+        payload: { ...staged.pendingAction, type: staged.interruptType },
+      },
+    };
+  }
+
+  /** Projects an already-staged pause into the shared job store. Event Actors
+   * call this only after their signed Conversation suspension is durable. */
+  async publishStagedApproval(eventActorSuspension) {
+    const staged = this.stagedApproval;
+    if (staged == null) {
+      return false;
+    }
+    if (this.pendingApproval?.actionId === staged.pendingAction.actionId) {
+      return true;
+    }
+    const pauseProjection = {
+      expectedCreatedAt: this.jobCreatedAt,
+      ...fixedPauseExecution(staged.streamId, this.providerExecutionId),
+      ...(staged.discoveredTools.length > 0 ? { discoveredTools: staged.discoveredTools } : {}),
+      authoredSkills: staged.authoredSkills,
+      invokedSkills: staged.invokedSkills,
+      turnContextPin: staged.turnContextPin,
+      ...(staged.activityPhaseSnapshot == null
+        ? {}
+        : { activityPhaseSnapshot: staged.activityPhaseSnapshot }),
+      ...(staged.compactionSemanticIndex == null
+        ? {}
+        : { compactionSemanticIndex: staged.compactionSemanticIndex }),
+      ...(staged.contextMeta == null ? {} : { contextMeta: staged.contextMeta }),
+      persistencePending: true,
+      ...(eventActorSuspension == null
+        ? {}
+        : {
+            agentEventSuspension: {
+              version: eventActorSuspension.version,
+              suspensionId: eventActorSuspension.suspensionId,
+              attempt: eventActorSuspension.attempt,
+            },
+          }),
+    };
+    let paused;
+    try {
+      paused = await GenerationJobManager.approvals.pause(
+        staged.streamId,
+        staged.pendingAction,
+        pauseProjection,
+      );
+    } catch (error) {
+      /** Redis may commit running -> requires_action and lose only its reply.
+       * The Conversation suspension is already canonical at this point, so
+       * confirm this exact generation/action/projection before declaring the
+       * publication failed and driving terminal compensation. */
+      const currentJob = await GenerationJobManager.getJob(staged.streamId).catch(() => null);
+      const projected = currentJob?.metadata?.agentEventSuspension;
+      const expectedProjection = pauseProjection.agentEventSuspension;
+      if (
+        currentJob?.createdAt === this.jobCreatedAt &&
+        currentJob.status === 'requires_action' &&
+        currentJob.metadata?.pendingAction?.actionId === staged.pendingAction.actionId &&
+        expectedProjection != null &&
+        projected?.version === expectedProjection.version &&
+        projected.suspensionId === expectedProjection.suspensionId &&
+        projected.attempt === expectedProjection.attempt
+      ) {
+        paused = true;
+      } else {
+        throw error;
+      }
+    }
+    if (!paused) {
+      logger.debug(
+        `[AgentClient] Interrupt fired but job ${staged.streamId} was not running; not pausing`,
+      );
+      return false;
+    }
+    this.pendingApproval = staged.pendingAction;
+    return true;
+  }
+
+  /** Exposes a durable pause after its controller-owned history barrier clears. */
+  async exposePendingApproval() {
+    const staged = this.stagedApproval;
+    if (
+      staged == null ||
+      this.pendingApproval?.actionId !== staged.pendingAction.actionId ||
+      this.exposedApprovalActionId === staged.pendingAction.actionId
+    ) {
+      return false;
+    }
+    if (!this.pendingRequestReleased) {
+      try {
+        if (!isConcurrencyExempt(this.options.req)) {
+          await decrementPendingRequest(this.options.req);
+        }
+        this.pendingRequestReleased = true;
+      } catch (err) {
+        logger.error(
+          `[AgentClient] Failed to release request slot on pause ${staged.streamId}`,
+          getSafeErrorMetadata(err),
+        );
+      }
+    }
+    // Steers accepted before the pause remain in the shared store throughout
+    // review. The resumed run rehydrates them; exposing the action never moves
+    // their only copy into this replica's ephemeral client state.
+    await GenerationJobManager.emitChunk(
+      staged.streamId,
+      {
+        event: ApprovalEvents.ON_PENDING_ACTION,
+        data: toClientPendingAction(staged.pendingAction),
+      },
+      { expectedCreatedAt: this.jobCreatedAt },
+    );
+    this.exposedApprovalActionId = staged.pendingAction.actionId;
+    logger.debug(
+      `[AgentClient] Paused ${staged.streamId} for ${staged.interruptType} (action ${staged.pendingAction.actionId})`,
+    );
+    return true;
+  }
+
+  /**
+   * Surface any human-in-the-loop interrupt the SDK captured during the most
+   * recent `processStream` / `resume`. When the run paused for tool approval (or
+   * an ask-user question), stage its exact envelope. Ordinary turns immediately
+   * publish and expose it; Event Actors let the SDK persist signed suspension
+   * evidence first, then publish under the same history barrier.
+   *
+   * No-op when the run completed without an interrupt, or when the job was aborted
+   * between the interrupt firing and this mark (a late interrupt must not pause a
+   * dead job — the atomic `pause` transition returns false and we drop it).
+   *
+   * @param {AgentRun} run
+   * @param {string} [streamId]
+   */
+  async handleRunInterrupt(run, streamId) {
+    if (!streamId || typeof run?.getInterrupt !== 'function') {
+      return;
+    }
+    const interrupt = run.getInterrupt();
+    if (!interrupt?.payload) {
+      return;
+    }
+
+    const appConfig = this.options.req?.config;
+    const checkpointerCfg = appConfig?.endpoints?.[EModelEndpoint.agents]?.checkpointer;
+    if (waitsUnattended(this.options.req)) {
+      if (!GenerationJobManager.isRedis) {
+        const error = new Error(
+          'The agent paused, but its shared action state is unavailable. Please retry the run.',
+        );
+        error.code = 'SCHEDULED_HITL_REQUIRES_SHARED_STORE';
+        throw error;
+      }
+      let hasDurableInterrupt = false;
+      try {
+        hasDurableInterrupt = await hasDurableAgentInterruptCheckpoint(
+          this.conversationId,
+          checkpointerCfg,
+          {
+            checkpointNamespace: this.checkpointNamespace,
+            checkpointId: interrupt.checkpointId,
+            checkpointNs: interrupt.checkpointNs,
+            interruptId: interrupt.interruptId,
+          },
+        );
+      } catch (checkpointError) {
+        logger.error(
+          `[AgentClient] Failed to verify scheduled HITL checkpoint for ${this.conversationId} (${this.checkpointNamespace || 'legacy namespace'})`,
+          checkpointError,
+        );
+      }
+      if (!hasDurableInterrupt) {
+        logger.error(
+          `[AgentClient] Refusing unresumable scheduled HITL pause for ${this.conversationId} (${this.checkpointNamespace || 'legacy namespace'})`,
+        );
+        const error = new Error(
+          'The agent paused, but its durable continuation checkpoint is unavailable. Please retry the run.',
+        );
+        error.code = 'HITL_CHECKPOINT_UNAVAILABLE';
+        throw error;
+      }
+    }
+    // Persist the generation params (temperature, max tokens, custom endpoint params, …)
+    // so an ephemeral-agent resume continues with the SAME settings the run paused on.
+    // The resume payload omits them and they aren't part of the fingerprint, so without
+    // this the rebuilt ephemeral run falls back to defaults. The paused request body is
+    // the primary source (UI-form, round-trips the compact-convo schema by construction);
+    // the resolved llmConfig fills gaps and is sanitized — it carries provider secrets
+    // (apiKey, credentials) and gateway config — resume re-resolves those server-side.
+    // (Saved agents source params from the DB record, so this is belt-and-suspenders.)
+    const resumeContext = pickResumeContext(
+      this.options.req?.body,
+      this.options.req?.reasoningOverrideBase,
+    );
+    const resumeModelParameters = captureResumeModelParameters(
+      this.options.req?.body,
+      this.options.agent?.model_parameters,
+    );
+    if (resumeModelParameters) {
+      resumeContext.model_parameters = resumeModelParameters;
+    }
+    // Persist the question onto the paused ask tool_call's args NOW: an
+    // abandoned/expired/stopped pause never reaches the answer-resume stamp,
+    // and the streamed args were dropped (name-less chunks) — without this the
+    // unfinished turn saves an empty ask part the record card can't render.
+    if (interrupt.payload?.type === 'ask_user_question' && Array.isArray(this.contentParts)) {
+      const stamped = attachAskUserQuestionArgs(
+        this.contentParts,
+        Array.isArray(interrupt.payload.questions)
+          ? { questions: interrupt.payload.questions }
+          : interrupt.payload.question,
+        interrupt.payload.tool_call_id,
+      );
+      if (stamped !== this.contentParts) {
+        this.contentParts.length = 0;
+        this.contentParts.push(...stamped);
+      }
+    }
+    const reachableAgents = collectReachableAgents([
+      this.options.agent,
+      ...(this.agentConfigs?.values() ?? []),
+    ]);
+    const interruptPayload =
+      interrupt.payload?.type === 'tool_approval'
+        ? markToolApprovalAllowAlways(
+            markNativeCodeToolApprovalRequests(interrupt.payload, reachableAgents),
+            {
+              policy: resolveAgentBuilderAllowAlwaysPolicy(
+                appConfig?.endpoints?.[EModelEndpoint.agents],
+              ),
+              agents: reachableAgents,
+              aliases: getRunMCPToolAliases(run),
+              storedTools: resolveRunToolApprovalAllows(
+                appConfig?.endpoints?.[EModelEndpoint.agents]?.toolApproval,
+                this.options.req?.resolvedConversation,
+                this.conversationId,
+              ),
+              hookContext: {
+                userId: this.options.req?.user?.id,
+                conversationId: this.conversationId,
+                tenantId: resolveRequestTenantId(this.options.req ?? {}),
+                appConfig,
+              },
+              pluginHookSource: getPluginHookSource(),
+              asksEveryUse: asksEveryUse(this.options.req),
+            },
+          )
+        : interrupt.payload;
+    const pendingAction = captureRunPendingAction({
+      run,
+      payload: interruptPayload,
+      agents: reachableAgents,
+      aliases: getRunMCPToolAliases(run),
+      context: {
+        streamId,
+        conversationId: this.conversationId,
+        // runId mirrors the LangGraph checkpoint namespace when the SDK provides it
+        // (its documented meaning), falling back to the response message id.
+        runId: interrupt.checkpointNs ?? this.responseMessageId,
+        responseMessageId: this.responseMessageId,
+        interruptId: interrupt.interruptId,
+        // thread_id was bound to conversationId at run config (config.configurable);
+        // fall back to it when the SDK doesn't echo threadId on the interrupt.
+        threadId: interrupt.threadId ?? this.conversationId,
+        ttlMs: getApprovalTtlMs(checkpointerCfg),
+        // Bind the pause to the authoritative project identity/revision. The key is
+        // server-only and is checked before provider/tool startup on resume.
+        projectContextKey: getChatProjectContextKey(this.options.req?.chatProjectContext),
+        expiresAt: readChatTurnState(this.options.req).retention?.expiredAt,
+        // Pin the graph-determining request fields so resume can't rebuild this paused
+        // run on a different agent/tool set (esp. ephemeral agents, whose agent_id is
+        // undefined so the id guard can't tell two configs apart).
+        // Keep the legacy digest in its established field so an old replica can
+        // resume pauses written during a rolling deploy; current replicas also
+        // enforce the stricter code-environment-aware digest below.
+        requestFingerprint: computeLegacyAgentRequestFingerprint(this.options.req?.body ?? {}),
+        requestFingerprintV2: computeAgentRequestFingerprint(this.options.req?.body ?? {}),
+        // Persist those same fields verbatim so the resume route can REPLAY them — a
+        // reload/cross-replica resume can't reconstruct the ephemeral config client-side,
+        // so the server restores it and rebuilds the same graph (and the fingerprint matches).
+        resumeContext,
+        heldCredits: readHeldCredits(this.options),
+      },
+    });
+
+    // Job-replacement guard: streamId == conversationId is reused per conversation, so a
+    // newer request can replace this run's job. If this (older) run hits an interrupt
+    // after a replacement, pausing would flip the NEWER job to requires_action with this
+    // stale run's pending action, blocking fresh work behind the wrong approval. Only
+    // pause when the live job is still the one THIS run created (mirrors request.js).
+    if (this.jobCreatedAt != null) {
+      const liveJob = await GenerationJobManager.getJobStore().getJob(streamId);
+      if (!liveJob || liveJob.createdAt !== this.jobCreatedAt) {
+        logger.debug(`[AgentClient] Interrupt fired but job ${streamId} was replaced; not pausing`);
+        return;
+      }
+    }
+
+    // Snapshot deferred-tool discovery before exposing the pause. Tool-search results
+    // may live only in the interrupted SDK graph, so they must be committed atomically
+    // with requires_action for an immediate/cross-replica resume to retain the schemas.
+    let discoveredTools = [];
+    try {
+      discoveredTools = getRunDiscoveredTools(run);
+    } catch (err) {
+      logger.warn(
+        `[AgentClient] Failed to capture discovered tools for resume on ${streamId}`,
+        getSafeErrorMetadata(err),
+      );
+    }
+
+    this.stagedApproval = {
+      streamId,
+      pendingAction,
+      interruptId: interrupt.interruptId,
+      interruptType: interrupt.payload.type,
+      discoveredTools,
+      authoredSkills: captureAuthoredSkills(
+        this.options.eventHandlers?.[GraphEvents.ON_TOOL_EXECUTE],
+      ),
+      invokedSkills: this.invokedSkillNames,
+      turnContextPin: this.turnContextPin,
+      activityPhaseSnapshot: this.activityPhaseWiring?.snapshot?.(),
+      compactionSemanticIndex: createCompactionSemanticIndexProjection(
+        this.compactionSemanticIndexSnapshot,
+      ),
+      // Calibration and fading state at the pause, so the resumed segment seeds
+      // its rebuilt pruner from the same tiers and its provider projection of
+      // history keeps the same bytes.
+      contextMeta: captureRunContextMeta({ run, getEncoding: () => this.getEncoding() }),
+    };
+    if (this.eventActorInvocationId != null) {
+      return;
+    }
+    if (await this.publishStagedApproval()) {
+      await this.exposePendingApproval();
+    }
+  }
+
+  async chatCompletion({ payload, userMCPAuthMap, abortController = null }) {
+    /** The inherited state is on the job before any abortable setup begins; a
+     * publish already started while loading history is simply awaited. */
+    await this.publishRunContextMeta?.();
+    /** @type {Partial<GraphRunnableConfig>} */
+    let config;
+    /** @type {import('@librechat/api').RunLoop['run']} */
+    let run;
+    /** @type {Promise<(TAttachment | null)[] | undefined>} */
+    let memoryPromise;
+    const appConfig = this.options.req.config;
+    const terminalRunError = createTerminalRunErrorObserver({
+      maxProviderErrorChars: appConfig?.endpoints?.agents?.maxProviderErrorChars,
+      logger,
+      responseMessageId: this.responseMessageId,
+      source: '[api/server/controllers/agents/client.js #sendCompletion]',
+      genericMessage: '[api/server/controllers/agents/client.js #sendCompletion] Unhandled error',
+      protectionEnabled: hasGenerationContentProtection(appConfig),
+    });
+    const balanceConfig = getBalanceConfig(appConfig);
+    const transactionsConfig = getTransactionsConfig(appConfig);
+    let completionContent;
+    try {
+      if (!abortController) {
+        abortController = new AbortController();
+      }
+
+      /** Scheduled approvals are unattended by definition. Their pending action,
+       * replay context, and resolution fence must be shared across workers; their
+       * LangGraph continuation must also use a durable shared checkpointer. Redis
+       * provides the first half, while handleRunInterrupt verifies the exact durable
+       * checkpoint before exposing the pause. On a topology that cannot hold a pause the
+       * run starts without the wiring (`resolveRunPause`), so it never reaches one. */
+      /** @type {AppConfig['endpoints']['agents']} */
+      const agentsEConfig = appConfig.endpoints?.[EModelEndpoint.agents];
+      const topLevelAgents = [this.options.agent, ...(this.agentConfigs?.values() ?? [])];
+      const runGrant = grantExecution(getMCPRequestContext(this.options.req));
+      const streamId = readChatTurnState(this.options.req).streamId;
+      const steering = this.buildSteerWiring(streamId);
+      const sessionSpend = prepareSessionRunSpend({
+        req: this.options.req,
+        units: agentsEConfig?.sessionRunBudget,
+        agents: topLevelAgents,
+        stream: streamId,
+        createdAt: this.jobCreatedAt,
+        execution: this.providerExecutionId,
+        protocol: this.generationProtocolVersion,
+        steering,
+        options: this.options,
+        actor: this.eventActorInvocationId,
+        isCompaction: () => this.isCompactionTurn(),
+        hooks: getPluginHookSource(),
+        moderation: process.env.OPENAI_MODERATION,
+        grant: runGrant,
+        db,
+        jobs: GenerationJobManager,
+      });
+      const attachedCodeEnvironmentAgentIds =
+        collectAttachedCodeEnvironmentAgentIds(topLevelAgents);
+      const attachedCodeEnvironmentSettings =
+        collectAttachedCodeEnvironmentPolicySettings(topLevelAgents);
+      const codeApprovalMode = resolveAttachedCodeApprovalMode(
+        this.options.req.body.codeApprovalMode,
+        collectAttachedCodeApprovalPolicies(topLevelAgents),
+        agentsEConfig?.toolApproval?.enabled !== false,
+      );
+      const skillLearning = resolveChatSkillLearning({
+        client: this,
+        agents: topLevelAgents,
+        deps: () => require('~/server/services/Endpoints/agents/skillDeps').getSkillLearningDeps(),
+        messages: payload,
+      });
+      const sessionReads = sessionReadAdmission(
+        this.options.sessionReads,
+        showsApprovalCard(this.options.req),
+      );
+      const effectiveToolApprovalPolicy = resolveToolApprovalPolicy({
+        endpoint: agentsEConfig?.toolApproval,
+        attachedCodeEnvironment: attachedCodeEnvironmentAgentIds.size > 0,
+        ownerApproval: runGrant?.mayAsk === true,
+        skillLearning: skillLearning?.layer,
+        asks: sessionSendApprovalAsks(
+          resolveRunApproval({
+            config: agentsEConfig,
+            agents: topLevelAgents,
+            approvalCard: showsApprovalCard(this.options.req),
+          }).asks,
+          this.options.sessionSend,
+          this.options.sessionStart,
+        ),
+        sessionReads: sessionReads.asks,
+      });
+      const resolvedToolApprovalHooks = isHITLEnabled(effectiveToolApprovalPolicy)
+        ? buildToolApprovalHooks({
+            userId: this.options.req?.user?.id,
+            conversationId: this.conversationId,
+            tenantId: resolveRequestTenantId(this.options.req ?? {}),
+            appConfig,
+          })
+        : undefined;
+      const admissionToolApprovalHooks = [
+        ...(resolvedToolApprovalHooks ?? []),
+        ...buildAttachedCodeEnvironmentAdmissionHooks(
+          attachedCodeEnvironmentAgentIds,
+          attachedCodeEnvironmentSettings,
+          codeApprovalMode,
+          collectAttachedCodeRoutePolicies(topLevelAgents),
+        ),
+        ...approvalHooks(runGrant),
+        ...(skillLearning?.admission ?? []),
+        ...sessionReads.hooks,
+      ];
+      const askUserQuestionAdminDisabled = isAskUserQuestionAdminDisabled(appConfig);
+      const toolsAsk = mayToolsAsk(this.options.req, topLevelAgents, appConfig);
+      const runCanPause = canAgentGraphPause({
+        policy: effectiveToolApprovalPolicy,
+        agents: topLevelAgents,
+        toolsAsk,
+        hostGeneratedToolNames: sessionSendApprovalAsks(
+          [
+            ...(this.options.subagentTasks == null ? [] : [Constants.CHECK_BACKGROUND_TASK]),
+            ...sessionReads.toolNames,
+          ],
+          this.options.sessionSend,
+          this.options.sessionStart,
+        ),
+        resolvedProgrammaticHooks: admissionToolApprovalHooks,
+        pluginHookSource: getPluginHookSource(),
+        askUserQuestionAdminDisabled,
+        toolApprovalAllows: resolveRunToolApprovalAllows(
+          agentsEConfig?.toolApproval,
+          this.options.req?.resolvedConversation,
+          this.conversationId,
+        ),
+      });
+      const runUsesCheckpointer = agentRunUsesCheckpointer({
+        toolsAsk,
+        policy: effectiveToolApprovalPolicy,
+        agents: topLevelAgents,
+        askUserQuestionAdminDisabled,
+      });
+      const pause = await resolveRunPause({
+        req: this.options.req,
+        canPause: runCanPause,
+        agents: topLevelAgents,
+        usesCheckpointer: runUsesCheckpointer,
+        askUserQuestionAdminDisabled,
+        sharedStore: GenerationJobManager.isRedis,
+        getCheckpointer: () => getAgentCheckpointer(agentsEConfig?.checkpointer),
+        conversationId: this.conversationId,
+      });
+
+      /** Fire-and-forget: boot each selected stateful environment in
+       *  parallel with generation so the first execute_code/bash call lands
+       *  on a warm VM. No-op unless a reachable agent resolved
+       *  `statefulCodeSessions`. */
+      maybePrewarmCodeSandbox({
+        req: this.options.req,
+        conversationId: this.conversationId,
+        agents: [this.options.agent, ...(this.agentConfigs?.values() ?? [])],
+      });
+
+      config = {
+        runName: 'AgentRun',
+        configurable: {
+          thread_id: this.conversationId,
+          ...buildToolApprovalExecutionConfig(this.responseMessageId, this.jobCreatedAt),
+          // LangGraph owns `checkpoint_ns` and resets it to '' at every root
+          // invocation. The saver maps this private immutable generation key
+          // into its physical namespace while tools keep the conversation id.
+          checkpoint_ns: '',
+          [LIBRECHAT_CHECKPOINT_NAMESPACE_KEY]: this.checkpointNamespace,
+          [LIBRECHAT_CHECKPOINT_STORAGE_OWNER_KEY]:
+            (this.user ?? this.options.req.user?.id)
+              ? checkpointOwnerNamespacePrefix(
+                  this.user ?? this.options.req.user?.id,
+                  resolveRequestTenantId(this.options.req),
+                )
+              : undefined,
+          ...(this.eventActorCheckpointId == null
+            ? {}
+            : { checkpoint_id: this.eventActorCheckpointId }),
+          ...createEventActorConfig({
+            user: this.options.req.user.id,
+            tenantId: readEventBinding(this.options.req)?.tenantId,
+            invocationId: this.eventActorInvocationId,
+            checkpointId: this.eventActorCheckpointId,
+          }),
+          last_agent_index: this.agentConfigs?.size ?? 0,
+          user_id: this.user ?? this.options.req.user?.id,
+          hide_sequential_outputs: this.options.agent.hide_sequential_outputs,
+          requestBody:
+            this.options.mcpRequestBody ??
+            createMCPRuntimeRequestBody({
+              messageId: this.responseMessageId,
+              conversationId: this.conversationId,
+              parentMessageId: this.parentMessageId,
+              codeEnvironmentMode:
+                this.options.req.body.codeEnvironmentMode ??
+                this.options.req.resolvedConversation?.codeEnvironmentMode,
+              codeWorkspaces:
+                this.options.req.body.codeWorkspaces ??
+                this.options.req.resolvedConversation?.codeWorkspaces,
+            }),
+          user: createSafeUser(this.options.req.user),
+        },
+        recursionLimit: resolveRecursionLimit(agentsEConfig, this.options.agent),
+        signal: abortController.signal,
+        streamMode: 'values',
+        version: 'v2',
+      };
+
+      const tokenCounter = withRetainedAnswerTokenCounter(
+        await createCachedTokenCounter(this.getEncoding(), agentsEConfig?.tokenCountCache),
+        this.getEncoding(),
+      );
+
+      /** Pre-resolve invoked skill bodies + re-prime files before formatting messages */
+      if (this.eventActorContinuation === 'cold') {
+        this.eventActorSkillPrimeResult = undefined;
+        this.eventActorDiscoveredToolNames = undefined;
+      }
+      let skillPrimeResult = this.eventActorSkillPrimeResult;
+      if (skillPrimeResult == null) {
+        skillPrimeResult = this.options.primeInvokedSkills
+          ? await this.options.primeInvokedSkills(payload)
+          : undefined;
+      }
+      this.eventActorSkillPrimeResult = skillPrimeResult;
+      /** Stored with a HITL pause so the resume primes the same skills without a read. */
+      this.invokedSkillNames = primedSkillNames(skillPrimeResult);
+
+      /** Seed each reachable agent's trusted code-session partition. */
+      const initialSessions = buildInitialToolSessions({
+        skillSessions: skillPrimeResult?.initialSessions,
+        agents: [this.options.agent, ...(this.agentConfigs ? this.agentConfigs.values() : [])],
+      });
+
+      /**
+       * Reconstruct `reasoning_content` on prior tool-call turns: DeepSeek
+       * thinking-mode (#13366) or custom endpoints opting in via
+       * `customParams.includeReasoningHistory` (e.g. Xiaomi MiMo, Kimi).
+       * Walks subagents too — the opted-in endpoint may appear only as a
+       * nested subagent, not the primary or a top-level handoff agent.
+       */
+      const needsReasoningContentFormat = anyAgentReplaysReasoningContent([
+        this.options.agent,
+        ...(this.agentConfigs ? Array.from(this.agentConfigs.values()) : []),
+      ]);
+      /** A compaction summarizes what was already said. No user turn was
+       *  submitted, so it primes no skills into the transcript it is about
+       *  to summarize and runs no memory pass over it. */
+      const isCompactionTurn = this.isCompactionTurn();
+      const useLegacyContent = this.options.agent?.useLegacyContent === true;
+      const reachableAgents = collectReachableAgents([
+        this.options.agent,
+        ...(this.agentConfigs?.values() ?? []),
+      ]);
+      const messageFormatOptions = {
+        ...getGoogleHistoryFormatOptions(reachableAgents),
+        ...(needsReasoningContentFormat ? { preserveReasoningContent: true } : {}),
+        ...(useLegacyContent ? { legacyContent: true } : {}),
+      };
+      const formatOptions = {
+        ...messageFormatOptions,
+        ...getReasoningReplayFormatOptions(this.options.req?.config, this.options.agent),
+        compactionSemanticIndex: {
+          ...(this.eventActorContinuation === 'warm' && this.compactionSemanticIndexSnapshot != null
+            ? { baseSnapshot: this.compactionSemanticIndexSnapshot }
+            : {}),
+          intentToolNames: collectSemanticIntentToolNames(reachableAgents),
+        },
+      };
+      /** The payload reached here already free of unusable summary parts:
+       *  `buildMessages` drops them from each prompt copy before counting it,
+       *  so the formatter's summary scan cannot take a failed round's prefix as
+       *  the history boundary and every count describes what is sent. */
+      const transcript = formatTranscript({
+        rows: payload,
+        primary: this.options.agent,
+        others: this.agentConfigs?.values(),
+        hostTools:
+          this.options.subagentTasks == null ? undefined : [Constants.CHECK_BACKGROUND_TASK],
+        skillAgents: reachableAgents,
+        addSkills: !isCompactionTurn,
+        format: ({ tools, fresh }) => {
+          const formatted = formatAgentMessages(
+            payload,
+            this.indexTokenCountMap,
+            tools,
+            skillPrimeResult?.skills,
+            fresh.size > 0 ? { ...formatOptions, skipSkillBodyNames: fresh } : formatOptions,
+          );
+          restoreGoogleThoughtSignatures(
+            formatted.messages,
+            this.modelBoundStoredMessages ?? [],
+            reachableAgents,
+          );
+          return formatted;
+        },
+        onSkillPrimed: this.options.onSkillPrimed,
+        logger,
+        label: 'AgentClient',
+      });
+      const { tools: toolSet, fresh: freshSkillPrimeNames, primed } = transcript;
+      const {
+        summary: initialSummary,
+        boundaryTokenAdjustment,
+        compactionSemanticIndexSnapshot,
+      } = transcript.formatted;
+      let { messages: initialMessages } = transcript.formatted;
+      let { indexTokenCountMap } = transcript;
+      if (this.eventActorContinuation !== 'warm') {
+        this.eventActorSummary = initialSummary;
+      }
+      this.compactionSemanticIndexSnapshot =
+        compactionSemanticIndexSnapshot ??
+        (this.eventActorContinuation === 'warm' ? this.compactionSemanticIndexSnapshot : undefined);
+      const continuationSummary =
+        this.eventActorContinuation === 'warm' ? this.eventActorSummary : initialSummary;
+      const continuationCompactionSemanticIndex = this.compactionSemanticIndexSnapshot?.entries;
+      if (boundaryTokenAdjustment) {
+        logger.debug(
+          `[AgentClient] Boundary token adjustment: ${boundaryTokenAdjustment.original} → ${boundaryTokenAdjustment.adjusted} (${boundaryTokenAdjustment.remainingChars}/${boundaryTokenAdjustment.totalChars} chars)`,
+        );
+      }
+
+      if (primed?.inserted > 0) {
+        const { manualSkillPrimes, alwaysApplySkillPrimes } = this.options.agent;
+        logger.debug(
+          `[AgentClient] Primed ${primed.inserted} skill(s) at message index ${primed.insertIdx} ` +
+            `(${manualSkillPrimes?.length ?? 0} manual, ${alwaysApplySkillPrimes?.length ?? 0} always-apply)`,
+        );
+      }
+
+      assertModelBoundContent({
+        onTraversalFailure: reportLocatorTraversalFailure,
+        filters: appConfig?.filters,
+        legacyPii: appConfig?.messageFilter?.pii,
+        agents: reachableAgents,
+        skills: transcript.skills,
+        memories: this.modelBoundMemoryContexts,
+        files: this.modelBoundFileContexts,
+      });
+
+      if (indexTokenCountMap && isEnabled(process.env.AGENT_DEBUG_LOGGING)) {
+        const entries = Object.entries(indexTokenCountMap);
+        const perMsg = entries.map(([idx, count]) => {
+          const msg = initialMessages[Number(idx)];
+          const type = msg ? msg._getType() : '?';
+          return `${idx}:${type}=${count}`;
+        });
+        logger.debug(
+          `[AgentClient] Token map after format: [${perMsg.join(', ')}] (payload=${payload.length}, formatted=${initialMessages.length})`,
+        );
+      }
+      indexTokenCountMap = hydrateMissingIndexTokenCounts({
+        messages: initialMessages,
+        indexTokenCountMap,
+        tokenCounter,
+      });
+
+      const memorySourceMessages = initialMessages;
+      ({ messages: initialMessages, indexTokenCountMap } = applyRetainedAnswers({
+        block: this.retainedAnswers?.block,
+        messages: initialMessages,
+        indexTokenCountMap,
+        tokenCounter,
+      }));
+
+      const memoryMessages =
+        this.processMemory && this.memoryPayload && !isCompactionTurn
+          ? formatAgentMessages(
+              stripUnusableSummaryParts(stripActivityLabelParts(this.memoryPayload)),
+              undefined,
+              toolSet,
+              skillPrimeResult?.skills,
+              needsReasoningContentFormat || useLegacyContent || freshSkillPrimeNames.size > 0
+                ? { ...messageFormatOptions, skipSkillBodyNames: freshSkillPrimeNames }
+                : undefined,
+            ).messages
+          : memorySourceMessages;
+
+      /**
+       * @param {BaseMessage[]} messages
+       */
+      const runAgents = async (messages) => {
+        const agents = [this.options.agent];
+        // Include additional agents when:
+        // - agentConfigs has agents (from addedConvo parallel execution or agent handoffs)
+        // - Agents without incoming edges become start nodes and run in parallel automatically
+        if (this.agentConfigs && this.agentConfigs.size > 0) {
+          agents.push(...this.agentConfigs.values());
+        }
+        const initialModelBoundAdmission =
+          AgentClient.prototype.createInitialModelBoundAdmissionCallback.call(
+            this,
+            AgentClient.getStartingAgentIds(agents),
+          );
+        const modelBoundCallback = AgentClient.prototype.createModelBoundChatModelCallback.call(
+          this,
+          initialModelBoundAdmission,
+        );
+        config = withPrivateTextAdmissionConfig(config, initialModelBoundAdmission);
+
+        if (this.processMemory && !isCompactionTurn && !isA2ATurn(this.options)) {
+          memoryPromise = runSessionAssistantSideEffect(sessionSpend, appConfig, () =>
+            this.runMemory(
+              memoryMessages,
+              resolveTurnToolApproval({
+                policy: effectiveToolApprovalPolicy,
+                hooks: resolvedToolApprovalHooks,
+                plugins: getPluginHookSource(),
+                agents: topLevelAgents,
+              }),
+            ),
+          );
+        }
+
+        const { calibrationRatio, fadingTier, fadingTiers } = resolveRunSeeds(this);
+
+        // HITL: establish an empty checkpoint barrier for THIS immutable generation
+        // before exposing its graph. A retried/recovered initialization may have left
+        // partial state in the same saver scope; a predecessor uses a different scope,
+        // so even a late remote write cannot be rehydrated or deleted here. No-op when
+        // HITL is off or the generation has no remnants. Deliberately unconditional
+        // per HITL turn: any cheaper Redis flag can go stale across replicas/restarts,
+        // while these are two indexed, usually-empty deleteMany operations.
+        // Mirror createRun's checkpointer attachment gate. This is deliberately
+        // broader than pause admission: retries must prune remnants even when a
+        // policy or request hook changed from pausing to non-pausing.
+        //
+        // Start the prune alongside graph construction. The all-settled barrier
+        // below still guarantees it completes before the graph is exposed or run.
+        const shouldPruneCheckpoint =
+          streamId && this.eventActorInvocationId == null && pause.prunes;
+        let checkpointPrunePromise = Promise.resolve();
+        if (shouldPruneCheckpoint && this.checkpointNamespace !== '') {
+          checkpointPrunePromise = deleteAgentCheckpoint(
+            this.conversationId,
+            agentsEConfig?.checkpointer,
+            undefined,
+            {
+              throwOnError: true,
+              checkpointNamespace: this.checkpointNamespace,
+            },
+          );
+        } else if (shouldPruneCheckpoint) {
+          checkpointPrunePromise = captureAgentCheckpointGeneration(
+            this.conversationId,
+            agentsEConfig?.checkpointer,
+            { throwOnError: true },
+          ).then(async (checkpointGeneration) => {
+            /** Legacy jobs share LangGraph's root/nested namespaces. Capture
+             * their immutable ids first, then prove this client still owns
+             * the exact job epoch before deleting that set. If a replacement
+             * arrived before/during capture the check fails; if it arrives
+             * after the check, its newly-written checkpoint ids are outside
+             * the snapshot and therefore cannot be deleted. */
+            const liveJob = await GenerationJobManager.getJobStore().getJob(streamId);
+            if (
+              !liveJob ||
+              liveJob.createdAt !== this.jobCreatedAt ||
+              liveJob.status !== 'running'
+            ) {
+              throw new Error('Generation replaced before legacy checkpoint cleanup');
+            }
+            await deleteAgentCheckpoint(
+              this.conversationId,
+              agentsEConfig?.checkpointer,
+              checkpointGeneration,
+              { throwOnError: true },
+            );
+          });
+        }
+
+        const { activityLabel, activityPhase, reasoningLabel } =
+          runSessionAssistantSideEffect(sessionSpend, appConfig, () => ({
+            activityLabel: this.buildActivityLabelWiring(streamId, abortController.signal),
+            activityPhase: this.buildActivityPhaseWiring(streamId, abortController.signal),
+            reasoningLabel: this.buildReasoningLabelWiring(streamId, abortController.signal),
+          })) ?? {};
+        const offsetHandlers = createSteerIndexOffsetHandlers(
+          this.options.eventHandlers,
+          this.steerOffsetState,
+        );
+        const activityHandlers =
+          activityPhase?.handlers(offsetHandlers) ??
+          (activityLabel ? createAssistantPhaseStampingHandlers(offsetHandlers) : offsetHandlers);
+        const loopPromise = createRunLoop({
+          rater: createChatRater(this, abortController.signal, db),
+          agentUsage: this.options.agentUsage,
+          sessionSpend,
+          onSkillPrimed: this.options.onSkillPrimed,
+          sdkModelHost: this.options.req?.app?.locals?.sdkModelHost,
+          sdkFiles: this.options.sdkFiles,
+          ...createA2ARunOptions(this.options, {
+            rows: this.branchRows,
+            contextMeta: this.contextMeta,
+            onContext: () => void this.publishRunContextMeta({ live: true }),
+          }),
+          grantExecution: runGrant,
+          recordGrantDenial: createScheduledMCPPolicyRecorder(
+            scheduleExecution(getMCPRequestContext(this.options.req)),
+            {
+              streamId,
+              jobCreatedAt: this.jobCreatedAt,
+              userId: this.options.req?.user?.id,
+              tenantId: this.options.req?.user?.tenantId,
+            },
+            require('~/server/services/Schedules').recordMCPToolAuthFailure,
+          ),
+          agents,
+          // Conversation-stable identity for the e2e run hook; a resumed run
+          // carries no messages, so history cannot identify the conversation.
+          conversationId: this.conversationId,
+          isTemporary: isTemporaryTurn(this.options.req),
+          messages,
+          discoveredToolNames:
+            this.eventActorContinuation === 'warm' ? this.eventActorDiscoveredToolNames : undefined,
+          modelCallbacks: [
+            modelBoundCallback,
+            createAgentMemoryCallback(this.attachmentMemoryContext ?? {}),
+            terminalRunError.modelCallback,
+          ],
+          // This controller implements the full HITL pause/resume lifecycle (handleRunInterrupt
+          // persists the pending action; the /resume route rebuilds + continues the run), so it
+          // opts into the tool-approval wiring. Non-resumable callers (OpenAI-compat, Responses)
+          // leave this off so an approval-gated tool can't pause where there's no resume path.
+          // So does a scheduled run on a deployment that could not hold its pause.
+          hitlCapable: pause.capable,
+          toolsAsk,
+          approvalCard: showsApprovalCard(this.options.req),
+          pauseGap: pause.missing,
+          toolApprovalStorage: db,
+          previewFollow: require('~/server/services/Events/preview')(this.options.req),
+          resolvedToolApprovalHooks,
+          skillLearning,
+          toolApprovalAllows: resolveRunToolApprovalAllows(
+            agentsEConfig?.toolApproval,
+            this.options.req?.resolvedConversation,
+            this.conversationId,
+          ),
+          toolInputValidationErrors: this.toolInputValidationErrors,
+          // Mid-run steering: drain queued user messages at each tool-batch
+          // boundary and inject them into graph state. The offset wrapper
+          // shifts SDK content indices past any spliced steer parts.
+          steering,
+          queuedCompaction: createQueuedCompactionControl({
+            streamId,
+            createdAt: this.jobCreatedAt,
+            providerExecutionId: this.providerExecutionId,
+            store: GenerationJobManager.getJobStore(),
+          }),
+          activityLabel,
+          activityPhase,
+          eventActorCheckpointing: this.eventActorInvocationId != null,
+          // The token map is positional over the DB-derived history. A warm
+          // continuation runs on checkpoint-restored state (restored messages
+          // plus the one new event), so those indices address different
+          // messages and the pruner would never recount them. Hand it an empty
+          // map so every count is derived from the messages actually in state.
+          // The active summary lives in AgentContext rather than checkpointed
+          // graph messages, so warm turns restore the actor-head copy while
+          // rebuilt turns use the summary reconstructed from durable history.
+          indexTokenCountMap: this.eventActorContinuation === 'warm' ? {} : indexTokenCountMap,
+          initialSummary: continuationSummary,
+          ...(continuationCompactionSemanticIndex == null
+            ? {}
+            : { compactionSemanticIndex: continuationCompactionSemanticIndex }),
+          initialSessions,
+          calibrationRatio,
+          fadingTier,
+          fadingTiers,
+          runId: this.responseMessageId,
+          signal: abortController.signal,
+          /** The phase wrapper stays outermost: it claims and offsets the
+           *  parent slot before the text step reaches the normal handlers. */
+          customHandlers: reasoningLabel?.handlers(activityHandlers) ?? activityHandlers,
+          requestBody: config.configurable.requestBody,
+          promptClock: this.options.req,
+          codeApprovalMode,
+          liveCodeApprovalMode: createConversationCodeApprovalModeSource({
+            follows: followsModeChoice(this.options.req),
+            run: this,
+            read: db.getConvoCodeApprovalMode,
+          }),
+          user: createSafeUser(this.options.req?.user),
+          traceContext: buildTraceContext(this.options),
+          tenantId: resolveRequestTenantId(this.options.req ?? {}),
+          summarizationConfig: appConfig?.summarization,
+          summarizeOnly: this.isCompactionTurn(),
+          interactiveAssistant: isInteractiveAssistantRequest(this.options.req),
+          appConfig,
+          tokenCounter,
+          /** Bills subagent child-run model calls — foreground usage joins
+           *  the parent batch, while detached usage is recorded per call and
+           *  persisted with its child result because it may outlive this turn.
+           *  The sink also streams each as an `on_token_usage` event so the
+           *  gauge's session cost/totals include billed subagent usage (the
+           *  `subagent` tag keeps it out of the live context meter). */
+          subagentUsageSink: createSubagentUsageSink(
+            this.collectedUsage,
+            this.buildSubagentUsageEmitter(appConfig),
+            this.buildDetachedSubagentUsageRecorder(balanceConfig, transactionsConfig),
+          ),
+          subagentTasks: this.options.subagentTasks,
+          runFiles: this.options.runFiles,
+          watch: this.options.watch,
+          sessionReads: this.options.sessionReads,
+          sessionStart: this.options.sessionStart,
+          sessionSend: this.options.sessionSend,
+        }).then((created) => {
+          this.options.startupTelemetry?.mark('run_created');
+          return created;
+        });
+
+        const [loopResult, checkpointPruneResult] = await Promise.allSettled([
+          loopPromise,
+          checkpointPrunePromise,
+        ]);
+        if (loopResult.status === 'rejected') {
+          throw loopResult.reason;
+        }
+        if (checkpointPruneResult.status === 'rejected') {
+          throw checkpointPruneResult.reason;
+        }
+        const loop = loopResult.value;
+        run = loop.run;
+
+        this.run = run;
+        if (this._resolveRun) {
+          this._resolveRun(run);
+          this._resolveRun = null;
+        }
+
+        if (streamId && run.Graph) {
+          GenerationJobManager.setGraph(streamId, run.Graph, this.jobCreatedAt);
+        }
+
+        if (userMCPAuthMap != null) {
+          config.configurable.userMCPAuthMap = userMCPAuthMap;
+        }
+
+        /** @deprecated Agent Chain */
+        config.configurable.last_agent_id = agents[agents.length - 1].id;
+
+        this.options.startupTelemetry?.mark('stream_processing_started');
+        /** Flag durable BEFORE the run can claim a label: gap reconciliation
+         *  is gated on it, and ordering it here (one settled-on-failure
+         *  await) keeps the claim-time reservation emit immediate — see
+         *  `emitLabelEvent` in buildActivityLabelWiring. */
+        if (this.activityLabelsMarkedPromise != null) {
+          await this.activityLabelsMarkedPromise;
+        }
+        /** The inherited tier must be on the job before any Stop can read it. */
+        await this.publishRunContextMeta?.();
+        try {
+          const invocationMessages = await prepareRetainedAnswerInvocationMessages(
+            messages,
+            this.eventActorContinuation === 'warm',
+            () => run.graphRunnable.getState(config),
+          );
+          await loop.execute((built) =>
+            processAssistantStream(built, { messages: invocationMessages }, config, {
+              callbacks: {
+                [Callback.TOOL_ERROR]: logToolError,
+              },
+            }),
+          );
+        } finally {
+          reasoningLabel?.complete();
+        }
+        this.completeActivityPhase(run, activityPhase);
+
+        // HITL: if the run paused for tool approval, mark the job
+        // `requires_action` + emit the prompt and leave the turn unfinalized
+        // (the resume route continues it). No-op when the run completed.
+        await this.handleRunInterrupt(run, streamId);
+
+        config.signal = null;
+      };
+
+      this.options.startupTelemetry?.mark('run_input_prepared');
+      await runAgents(initialMessages);
+
+      /**
+       * Surface a completed `skill` tool_call content part per *manually*-
+       * primed skill so the existing `SkillCall` frontend renderer shows
+       * a "Skill X loaded" card on the assistant response. Applied after
+       * the graph finishes to avoid clashing with the aggregator's own
+       * per-step content indexing. Prepended (not appended) so cards sit
+       * above the model's output — priming ran before the turn, the
+       * reply follows.
+       *
+       * Always-apply primes intentionally do NOT emit assistant-side
+       * cards. `extractInvokedSkillsFromPayload` scans history for
+       * `skill` tool_calls and feeds `primeInvokedSkills`, which is
+       * Phase 3's sticky-re-prime path — that's the right behavior for
+       * manual (user picked `$skill` once; re-prime on every subsequent
+       * turn from history). For always-apply, `resolveAlwaysApplySkills`
+       * already re-primes every turn from fresh DB state, so persisting
+       * the card would cause the skill body to get primed twice per
+       * turn starting on turn 2. The user-facing acknowledgement for
+       * always-apply lives on the user bubble as the pinned
+       * `SkillPills` row (`message.alwaysAppliedSkills`), which
+       * is the durable signal the user wants: "this skill auto-primes".
+       *
+       * Live streaming display of manual user-bubble pills is handled
+       * by `SkillPills` reading `message.manualSkills`. No
+       * separate SSE emit is needed here; trying to stream a mid-run
+       * tool_call at index 0 collided with the LLM's first text
+       * content, while emitting at a sparse offset pushed the card
+       * below the reply on finalize. Post-run unshift keeps the final
+       * responseMessage.content in the right order.
+       */
+      /**
+       * Settle in-flight label fills BEFORE the content is reshaped below.
+       * A fill emits its claim-time index; the skill-card unshift and the
+       * hide-sequential filter both shift positions, so a fill landing after
+       * either would emit a stale index — and a client that already synced
+       * the reshaped array applies it onto the wrong part. A paused turn
+       * never gets a final event to repair that. Costs nothing extra: these
+       * are the same promises the finalization settle would wait on, and
+       * that later call then sees an empty pending list.
+       */
+      await this.settleActivityLabels();
+
+      const contentBeforeReshape = [...this.contentParts];
+      const manualPrimed = this.options.agent?.manualSkillPrimes ?? [];
+      if (manualPrimed.length > 0) {
+        const runId = this.responseMessageId ?? 'skill-prime';
+        const manualParts = buildSkillPrimeContentParts(manualPrimed, { runId });
+        this.contentParts.unshift(...manualParts);
+      }
+
+      /** Summaries are run state, even when sequential-output reshaping hides
+       * their display block from the persisted response content. */
+      this.eventActorSummary =
+        getLatestEventActorSummary(this.contentParts) ?? this.eventActorSummary;
+      this.applyHideSequentialOutputsFilter();
+      this.rebaseActivityPhaseBounds(contentBeforeReshape);
+      /** BaseClient spreads `metadata` onto the response row. */
+      this.metadata = settleOutputTruncation(this.truncationSink, this.contentParts, {
+        continued: this.options.req?.body?.isContinued === true,
+        run,
+      });
+      settleA2AAnswer(run, this.contentParts);
+      completionContent = contentBeforeReshape;
+    } catch (err) {
+      if (
+        err?.code === 'SCHEDULED_HITL_REQUIRES_SHARED_STORE' ||
+        err?.code === 'HITL_CHECKPOINT_UNAVAILABLE' ||
+        err?.code === PENDING_ACTION_EXPIRED_CODE
+      ) {
+        logger.warn(`[api/server/controllers/agents/client.js #sendCompletion] ${err.message}`);
+        throw err;
+      }
+      if (isContentFilterError(err)) {
+        logger.warn(
+          '[api/server/controllers/agents/client.js #sendCompletion] Blocked by content policy',
+          {
+            source: err?.body?.source,
+            field: err?.body?.field,
+            code: err?.code,
+          },
+        );
+        throw err;
+      }
+      handleSessionRunFailure(this.contentParts, err, () => {
+        if (isAgentAttachmentLimitError(err) || isAttachmentObjectNotFoundError(err)) {
+          logger.warn(
+            '[api/server/controllers/agents/client.js #sendCompletion] Attachment rejected',
+            {
+              conversationId: this.conversationId,
+              ...getSafeErrorMetadata(err),
+            },
+          );
+          BaseClient.prototype.getModelBoundUserMessagePersistence.call(this)?.cancel();
+          this.options.attachments = [];
+          this.modelBoundCurrentFiles = [];
+          this.contentParts.push({
+            type: ContentTypes.ERROR,
+            [ContentTypes.ERROR]: getAttachmentRejectionText(err, appConfig),
+          });
+        } else if (isAgentRunCancellation(err, abortController.signal)) {
+          logger.debug(
+            '[api/server/controllers/agents/client.js #sendCompletion] Operation aborted by user',
+            { conversationId: this.conversationId, ...getSafeErrorMetadata(err) },
+          );
+        } else if (isStepLimitError(err)) {
+          /**
+           * The graph ran out of supersteps. Everything already streamed is real work,
+           * so this terminates the turn as incomplete rather than failed: no ERROR part,
+           * and `request.js` persists the row `unfinished` with the tool-call-limit
+           * finish reason so the UI can offer to continue. Mirrors the abort contract:
+           * a turn that stopped early is not a turn that broke.
+           */
+          this.stepLimitReached = true;
+          logger.warn(
+            '[api/server/controllers/agents/client.js #sendCompletion] Tool call limit reached; ending the turn as incomplete',
+            {
+              conversationId: this.conversationId,
+              recursionLimit: resolveRecursionLimit(
+                this.options.req.config?.endpoints?.[EModelEndpoint.agents],
+                this.options.agent,
+              ),
+            },
+          );
+        } else {
+          terminalRunError.log(err, abortController.signal);
+          const protection = settleAssistantPrefix(run, err, this.metadata);
+          this.metadata = protection.fields;
+          const videoError = resolveGoogleVideoError({
+            error: err,
+            provider: this.options.agent?.provider,
+            hasYouTubeVideo: this.injectedYouTubeVideo,
+          });
+          this.contentParts.push({
+            type: ContentTypes.ERROR,
+            [ContentTypes.ERROR]:
+              protection.notice ??
+              assistantFailureNotice(appConfig) ??
+              videoError ??
+              terminalRunError.getUserFacingError(err, () =>
+                getUserFacingRequestError(
+                  'An error occurred while processing the request',
+                  err,
+                  this.options.req.config,
+                ),
+              ),
+          });
+        }
+      });
+    } finally {
+      settlePrivateTextCompletion(
+        this.options.req,
+        completionContent,
+        abortController?.signal,
+        run,
+        BaseClient.prototype.getModelBoundUserMessagePersistence.call(this)?.cancel,
+      );
+      /** An aborted/erroring run can still have completed compaction before
+       * the failure; retain that model-visible state for actor reconciliation. */
+      await Promise.all([this.options.runFiles?.close(), this.options.sdkFiles?.close()]);
+      this.eventActorSummary =
+        getLatestEventActorSummary(this.contentParts) ?? this.eventActorSummary;
+      /** A run that never came to exist has no state of its own: keep the
+       * inherited meta so the persisted error response still seeds the next
+       * turn. A created run's neutral state may still clear it. */
+      this.contextMeta = this.run == null ? this.contextMeta : captureRunContextMeta(this);
+
+      this.finalizeSubagentContent();
+      this.stampMcpServerIdentities();
+      await this.settleActivityLabels();
+
+      /** Flush subagent usage emits the sink fired without awaiting, so their
+       *  persist/publish completes before we return and the job is cleaned up
+       *  (resumed clients read this persisted usage). */
+      if (this.pendingSubagentEmits.length > 0) {
+        await Promise.allSettled(this.pendingSubagentEmits);
+        this.pendingSubagentEmits = [];
+      }
+
+      try {
+        const attachments = await this.awaitMemoryWithTimeout(memoryPromise);
+        if (attachments && attachments.length > 0) {
+          this.artifactPromises.push(...attachments);
+        }
+
+        /** The run owns its usage even when stopped: `/api/agents/chat/abort`
+         *  only signals the abort, so nothing else records what was consumed.
+         *  A stopped turn is labelled as such on its transactions. */
+        await this.recordCollectedUsage({
+          context: resolveRunUsageContext(abortController?.signal?.aborted === true),
+          balance: balanceConfig,
+          transactions: transactionsConfig,
+        });
+      } catch (err) {
+        logger.error(
+          '[api/server/controllers/agents/client.js #chatCompletion] Error in cleanup phase',
+          getSafeErrorMetadata(err),
+        );
+      }
+      if (this._resolveRun) {
+        this._resolveRun(this.run ?? null);
+        this._resolveRun = null;
+      }
+
+      // HITL: a non-paused turn deliberately prunes nothing here. The lazy checkpointer
+      // (LazyMongoSaver) never persists a clean-exit checkpoint, so there is
+      // nothing this turn left to delete. Terminal HITL owners eagerly delete their exact
+      // saver scope, with the Mongo TTL as the backstop for a crashed owner. Dropping a
+      // generic post-completion prune also removes its
+      // job-replacement race: an older run's late finally can no longer delete a newer
+      // paused run's checkpoint, because there is no longer a clean-path prune to race.
+
+      run = null;
+      config = null;
+      memoryPromise = null;
+    }
+  }
+
+  /**
+   * Resume a run that paused for human-in-the-loop review.
+   *
+   * The original run lives in a detached background task that exits when the run
+   * pauses, so resume REBUILDS the run on a fresh graph bound to the same
+   * `thread_id` (= conversationId), immutable saver scope, and durable checkpointer.
+   * LangGraph rehydrates the paused graph state from that scoped checkpoint;
+   * `run.resume(value)` re-enters the interrupted node with the user's decision.
+   * State comes from the checkpoint, so no message history is rebuilt here —
+   * `createRun` only needs the agent(s) to reconstruct the graph structure.
+   *
+   * `seedContent` is the content streamed before the pause (the assistant message +
+   * its tool call). In Redis mode the job store's append log already spans the pause,
+   * so the finalized message is complete regardless; seeding keeps the in-memory store
+   * complete too. The run drives events through the same `streamId`, so the client's
+   * open SSE receives the continuation live.
+   *
+   * Unlike `chatCompletion`, this does NOT prune the checkpoint in its `finally` — the
+   * resume controller owns checkpoint lifecycle (it must also clean up on failures that
+   * happen before this method runs, and keep the checkpoint on a re-pause).
+   *
+   * @param {object} params
+   * @param {Agents.ToolApprovalDecisionMap | { answer: string }} params.resumeValue
+   * @param {Array} [params.seedContent] - content aggregated before the pause
+   * @param {Array<import('@librechat/agents').RunStep>} [params.runSteps] - run steps emitted before the pause
+   * @param {string[]} [params.invokedSkills] - skills the branch had invoked before the paused turn
+   * @param {import('@librechat/api').TurnContextPin} [params.turnContextPin] - the paused turn's context anchor
+   * @param {import('@librechat/api').ActivityPhaseSnapshot} [params.activityPhaseSnapshot]
+   * @param {import('@librechat/data-schemas').ICompactionSemanticIndexProjection} [params.compactionSemanticIndex]
+   * @param {Array} [params.storedMessages] - persisted user messages restored for the resume
+   * @param {AbortController} [params.abortController]
+   * @param {Pick<import('@langchain/langgraph').Command, 'update' | 'goto'>} [params.commandOptions]
+   */
+  async resumeCompletion({
+    resumeValue,
+    reviewedToolApprovals,
+    sessionSendApproval,
+    seedContent = [],
+    runSteps = [],
+    storedMessages = [],
+    abortController = null,
+    commandOptions,
+    userMCPAuthMap,
+    discoveredToolNames,
+    authoredSkills,
+    invokedSkills,
+    turnContextPin,
+    activityPhaseSnapshot,
+    compactionSemanticIndex,
+    followsCodeApprovalMode = false,
+  }) {
+    restoreAuthoredSkills(
+      this.options.eventHandlers?.[GraphEvents.ON_TOOL_EXECUTE],
+      authoredSkills,
+    );
+    /** Carried into a re-pause, so a later resume still primes the branch's earlier skills. */
+    this.invokedSkillNames = invokedSkills;
+    this.turnContextPin = turnContextPin;
+    /** The seeded state is on the job before the run is rebuilt, so a Stop
+     * during rebuild still persists it onto the stopped response. */
+    await this.publishRunContextMeta?.();
+    /** @type {Partial<GraphRunnableConfig>} */
+    let config;
+    /** @type {import('@librechat/api').RunLoop['run']} */
+    let run;
+    const appConfig = this.options.req.config;
+    const terminalRunError = createTerminalRunErrorObserver({
+      maxProviderErrorChars: appConfig?.endpoints?.agents?.maxProviderErrorChars,
+      logger,
+      responseMessageId: this.responseMessageId,
+      source: '[api/server/controllers/agents/client.js #resumeCompletion]',
+      genericMessage: '[api/server/controllers/agents/client.js #resumeCompletion] Unhandled error',
+      protectionEnabled: hasGenerationContentProtection(appConfig),
+    });
+    const balanceConfig = getBalanceConfig(appConfig);
+    const transactionsConfig = getTransactionsConfig(appConfig);
+    /** Leading content parts from before the pause, which the paused run was charged for. */
+    this.seededParts = 0;
+    try {
+      if (!abortController) {
+        abortController = new AbortController();
+      }
+
+      /** @type {AppConfig['endpoints']['agents']} */
+      const agentsEConfig = appConfig.endpoints?.[EModelEndpoint.agents];
+
+      BaseClient.prototype.setModelBoundStoredMessages.call(
+        this,
+        BaseClient.prototype.getModelBoundStoredMessages.call(this, storedMessages),
+      );
+
+      config = {
+        runName: 'AgentRun',
+        configurable: {
+          thread_id: this.conversationId,
+          ...buildToolApprovalExecutionConfig(this.responseMessageId, this.jobCreatedAt),
+          checkpoint_ns: '',
+          [LIBRECHAT_CHECKPOINT_NAMESPACE_KEY]: this.checkpointNamespace,
+          [LIBRECHAT_CHECKPOINT_STORAGE_OWNER_KEY]:
+            (this.user ?? this.options.req.user?.id)
+              ? checkpointOwnerNamespacePrefix(
+                  this.user ?? this.options.req.user?.id,
+                  resolveRequestTenantId(this.options.req),
+                )
+              : undefined,
+          ...createEventActorConfig({
+            user: this.options.req.user.id,
+            tenantId: readEventBinding(this.options.req)?.tenantId,
+            invocationId: this.eventActorInvocationId,
+            checkpointId: this.eventActorCheckpointId,
+          }),
+          last_agent_index: this.agentConfigs?.size ?? 0,
+          user_id: this.user ?? this.options.req.user?.id,
+          hide_sequential_outputs: this.options.agent.hide_sequential_outputs,
+          requestBody:
+            this.options.mcpRequestBody ??
+            createMCPRuntimeRequestBody({
+              messageId: this.responseMessageId,
+              conversationId: this.conversationId,
+              parentMessageId: this.parentMessageId,
+              codeEnvironmentMode:
+                this.options.req.body.codeEnvironmentMode ??
+                this.options.req.resolvedConversation?.codeEnvironmentMode,
+              codeWorkspaces:
+                this.options.req.body.codeWorkspaces ??
+                this.options.req.resolvedConversation?.codeWorkspaces,
+            }),
+          user: createSafeUser(this.options.req.user),
+        },
+        recursionLimit: resolveRecursionLimit(agentsEConfig, this.options.agent),
+        signal: abortController.signal,
+        streamMode: 'values',
+        version: 'v2',
+      };
+
+      // Seed pre-pause content so the in-memory job store reports the complete turn
+      // (Redis aggregates across the pause via its append log; this covers in-memory).
+      if (Array.isArray(seedContent) && seedContent.length > 0) {
+        this.contentParts.push(...seedContent);
+        this.seededParts = this.contentParts.length;
+        this.pausedContent = seedContent;
+      }
+
+      const tokenCounter = withRetainedAnswerTokenCounter(
+        await createCachedTokenCounter(this.getEncoding(), agentsEConfig?.tokenCountCache),
+        this.getEncoding(),
+      );
+      this.compactionSemanticIndexSnapshot =
+        restoreCompactionSemanticIndexSnapshot(compactionSemanticIndex);
+      const graphAgents = [this.options.agent, ...(this.agentConfigs?.values() ?? [])];
+      const agents = collectReachableAgents(graphAgents);
+      const dynamicToolContexts = getDynamicToolContexts(agents);
+      const liveFiles = Array.isArray(this.options.attachments)
+        ? [...this.options.attachments]
+        : [];
+      const requestFiles = [...liveFiles];
+      const modelBoundAgentFiles = [];
+      const contextAttachmentLists =
+        this.options.agentContextAttachmentsByAgentId instanceof Map
+          ? this.options.agentContextAttachmentsByAgentId.values()
+          : Object.values(this.options.agentContextAttachmentsByAgentId ?? {});
+      for (const attachments of contextAttachmentLists) {
+        if (Array.isArray(attachments)) {
+          liveFiles.push(...attachments);
+          modelBoundAgentFiles.push(...attachments);
+        }
+      }
+      for (const agent of agents) {
+        if (Array.isArray(agent?.attachments)) {
+          liveFiles.push(...agent.attachments);
+          modelBoundAgentFiles.push(...agent.attachments);
+        }
+        if (Array.isArray(agent?.requestAttachments)) {
+          liveFiles.push(...agent.requestAttachments);
+          modelBoundAgentFiles.push(...agent.requestAttachments);
+        }
+        if (Array.isArray(agent?.agentContextAttachments)) {
+          liveFiles.push(...agent.agentContextAttachments);
+          modelBoundAgentFiles.push(...agent.agentContextAttachments);
+        }
+      }
+      const resumeContentProjection = await assertResumeRuntimeContentAllowed(
+        {
+          appConfig,
+          conversationId: this.conversationId,
+          targetMessageId: this.parentMessageId,
+          user: this.options.req.user,
+          storedMessages,
+          seedContent,
+          resumeValue,
+          liveFiles,
+          isTemporary: this.options.req.body?.isTemporary === true,
+          checkpointNamespace: this.checkpointNamespace,
+          agents,
+          files: [...modelBoundAgentFiles, ...dynamicToolContexts],
+        },
+        {
+          getAgentCheckpointer,
+          onTraversalFailure: reportLocatorTraversalFailure,
+          getMessages: db.getMessages,
+          getFiles: db.getFiles,
+        },
+      );
+      this.modelBoundCurrentFiles = [
+        ...(Array.isArray(this.modelBoundCurrentFiles) ? this.modelBoundCurrentFiles : []),
+        ...resumeContentProjection.resolvedFiles,
+      ];
+      const checkpointFileIds = collectFileIds(resumeContentProjection.checkpointFiles);
+      const modelBoundRequestFiles = AgentClient.prototype.getModelBoundAttachmentsForEndpoint.call(
+        this,
+        requestFiles,
+      );
+      const resumeSharedFiles = [
+        ...resumeContentProjection.checkpointFiles.filter(isModelBoundAttachmentFile),
+        ...modelBoundRequestFiles.filter(
+          (file) => !file?.file_id || !checkpointFileIds.has(file.file_id),
+        ),
+      ];
+      this.turnSteerAttachmentHistory = undefined;
+      this.turnHistoricalAttachmentIds = collectTurnHistoricalIds({
+        historical: resumeContentProjection.checkpointFiles,
+        attachments: requestFiles,
+        requested: this.options.currentRequestAttachments,
+      });
+      const resumeSharedFileIds = collectFileIds(resumeSharedFiles);
+      const resumeEndpointsByAgentId = new Map(
+        agents
+          .filter((agent) => agent?.id)
+          .map((agent) => [
+            agent.id,
+            {
+              endpoint: agent.endpoint,
+              endpointType: agent === this.options.agent ? this.options.endpointType : undefined,
+            },
+          ]),
+      );
+      const req = this.options.req;
+      /** Read by the lazy resolver below, which can outlive `disposeClient` (see buildMessages). */
+      const scope = captureAgentTurnScope(this.options);
+      const resolveMCPConfig = createMCPConfigResolver(() => resolveConfigServers(req));
+      const applyResumeContext = createResumeContext({
+        req,
+        resolveMCPConfig,
+        primary: this.options.agent,
+        conversationId: this.conversationId,
+        turnContextPin,
+        conversationAgents: graphAgents,
+        mcpManager: getMCPManager(),
+        getMCPRegistry: getMCPServersRegistry,
+        getRoleByName: db.getRoleByName,
+        getUserMemories: db.getUserMemories,
+        getFormattedMemories: db.getFormattedMemories,
+        getConvoContextAnchor: db.getConvoContextAnchor,
+        getMessages: db.getMessages,
+        search: {
+          turn: this.options,
+          files: AgentClient.prototype.getProcessableAttachmentsForEndpoint.call(
+            this,
+            requestFiles,
+            modelBoundRequestFiles,
+          ),
+          earlier: resumeSharedFiles,
+          messages: storedMessages,
+          messageId: this.parentMessageId,
+          createHandlers: createContextHandlers,
+        },
+        target: this,
+      });
+      const [resumeScopedContext] = await Promise.all([
+        buildAgentScopedContext({
+          agentIds: agents.map((agent) => agent?.id).filter(Boolean),
+          attachmentsByAgentId: this.options.agentContextAttachmentsByAgentId,
+          sharedRunAttachmentIds: resumeSharedFileIds,
+          sharedAttachments: resumeSharedFiles,
+          historicalFileIds: this.turnHistoricalAttachmentIds,
+          req: this.options.req,
+          endpoint: this.options.agent?.endpoint ?? this.options.endpoint ?? EModelEndpoint.agents,
+          endpointType: this.options.endpointType,
+          endpointsByAgentId: resumeEndpointsByAgentId,
+          tokenCountFn: (text) => countTokens(text),
+        }),
+        prefetchMCPConfig(agents, resolveMCPConfig),
+      ]);
+      const resumeScopedAttachmentMap = buildAgentScopedAttachmentMap({
+        agentIds: agents.map((agent) => agent?.id).filter(Boolean),
+        attachmentsByAgentId: this.options.agentContextAttachmentsByAgentId,
+        sharedRunAttachmentIds: resumeSharedFileIds,
+        req: this.options.req,
+        endpoint: this.options.agent?.endpoint ?? this.options.endpoint ?? EModelEndpoint.agents,
+        endpointType: this.options.endpointType,
+        endpointsByAgentId: resumeEndpointsByAgentId,
+      });
+      this.turnSharedAttachmentFiles = resumeSharedFiles;
+      this.turnAggregateOnlyAttachmentFiles = [];
+      this.turnScopedAttachmentsByAgentId = resumeScopedAttachmentMap;
+      this.turnAttachmentEndpointsByAgentId = resumeEndpointsByAgentId;
+      const resumeScopedAttachments = [...resumeScopedAttachmentMap.values()].flat();
+      AgentClient.prototype.assertTurnAttachmentLimits.call(
+        this,
+        resumeSharedFiles,
+        resumeScopedAttachments,
+      );
+      const resumeAttachmentTelemetryFiles = [...resumeSharedFiles, ...resumeScopedAttachments];
+      this.attachmentMemoryContext = {
+        req: this.options.req,
+        conversationId: this.conversationId,
+        messageId: this.responseMessageId,
+        attachments: resumeAttachmentTelemetryFiles,
+        countRepeatedExtractedText: true,
+      };
+      await Promise.all(
+        agents
+          .filter((agent) => agent?.id)
+          .map((agent) => applyResumeContext(agent, resumeScopedContext.get(agent.id))),
+      );
+      prepareLateChatAgents(this, agents, {
+        scope,
+        admit: applyResumeContext,
+        collect: collectReachableAgents,
+        prepared: agents,
+        sharedFiles: resumeSharedFiles,
+        scopedFiles: resumeScopedAttachments,
+        telemetryFiles: resumeAttachmentTelemetryFiles,
+        buildScopedContext: buildAgentScopedContext,
+      });
+      const modelBoundCallback = AgentClient.prototype.createModelBoundChatModelCallback.call(this);
+      const attachmentMemoryCallback = createAgentMemoryCallback(this.attachmentMemoryContext);
+
+      // Re-prime the skill files the run had before the pause, so a code/file-backed tool keeps
+      // the injected skill-file session refs: skills invoked in the paused turn (seedContent),
+      // and those its branch had invoked before it, stored on the job at the pause.
+      let skillSessions;
+      try {
+        skillSessions = await primeResumeSkills({
+          seedContent,
+          skillNames: invokedSkills,
+          prime: this.options.primeInvokedSkills,
+        });
+      } catch (err) {
+        if (isContentFilterError(err)) {
+          throw err;
+        }
+        logger.warn(
+          '[api/server/controllers/agents/client.js #resumeCompletion] Failed to re-prime skill sessions',
+          getSafeErrorMetadata(err),
+        );
+      }
+
+      // Seed code-env / skill tool sessions so an approved code/file/skill-backed tool
+      // runs with the same uploaded-file context the pre-pause run had — the rebuilt
+      // graph otherwise has no `Graph.sessions` entries (especially cross-replica).
+      const initialSessions = buildInitialToolSessions({ skillSessions, agents });
+
+      const streamId = readChatTurnState(this.options.req).streamId;
+      const activityLabel = this.buildActivityLabelWiring(
+        streamId,
+        abortController.signal,
+        reviewedToolApprovals?.decisions,
+      );
+      const activityPhase = this.buildActivityPhaseWiring(
+        streamId,
+        abortController.signal,
+        activityPhaseSnapshot,
+        reviewedToolApprovals?.decisions,
+      );
+      const reasoningLabel = this.buildReasoningLabelWiring(streamId, abortController.signal, true);
+      const offsetHandlers = createSteerIndexOffsetHandlers(
+        createContentIndexOffsetHandlers(
+          this.options.eventHandlers,
+          Array.isArray(seedContent) ? seedContent : [],
+        ),
+        this.steerOffsetState,
+      );
+      const activityHandlers =
+        activityPhase?.handlers(offsetHandlers) ??
+        (activityLabel ? createAssistantPhaseStampingHandlers(offsetHandlers) : offsetHandlers);
+      const loop = await createRunLoop({
+        rater: createChatRater(this, abortController.signal, db),
+        sdkModelHost: this.options.req?.app?.locals?.sdkModelHost,
+        sdkFiles: this.options.sdkFiles,
+        ...createA2ARunOptions(this.options, {
+          onContext: () => void this.publishRunContextMeta({ live: true }),
+        }),
+        sdkResumeState: { content: seedContent, steps: runSteps },
+        grantExecution: grantExecution(getMCPRequestContext(this.options.req)),
+        recordGrantDenial: createScheduledMCPPolicyRecorder(
+          scheduleExecution(getMCPRequestContext(this.options.req)),
+          {
+            streamId,
+            jobCreatedAt: this.jobCreatedAt,
+            userId: this.options.req?.user?.id,
+            tenantId: this.options.req?.user?.tenantId,
+          },
+          require('~/server/services/Schedules').recordMCPToolAuthFailure,
+        ),
+        agents: graphAgents,
+        conversationId: this.conversationId,
+        isTemporary: isTemporaryTurn(this.options.req),
+        modelCallbacks: [
+          modelBoundCallback,
+          attachmentMemoryCallback,
+          terminalRunError.modelCallback,
+        ],
+        // State (messages, tool calls) is rehydrated from the checkpoint by
+        // run.resume; createRun only needs the agents to rebuild the graph.
+        messages: [],
+        // The resumed run can pause AGAIN (another tool, a follow-up question), and this
+        // controller owns that lifecycle, so it must keep the HITL wiring on the rebuilt run.
+        hitlCapable: true,
+        toolsAsk: mayToolsAsk(this.options.req, graphAgents, appConfig, resumeValue),
+        eventActorCheckpointing: this.eventActorInvocationId != null,
+        approvalCard: showsApprovalCard(this.options.req),
+        toolApprovalStorage: db,
+        previewFollow: require('~/server/services/Events/preview')(this.options.req),
+        reviewedToolApprovals,
+        skillLearning: resolveChatSkillLearning({
+          client: this,
+          agents: graphAgents,
+          deps: () =>
+            require('~/server/services/Endpoints/agents/skillDeps').getSkillLearningDeps(),
+          reviewed: reviewedToolApprovals,
+        }),
+        toolApprovalAllows: resolveRunToolApprovalAllows(
+          agentsEConfig?.toolApproval,
+          this.options.req?.resolvedConversation,
+          this.conversationId,
+        ),
+        // Plugin SessionStart hooks match on the lifecycle source; a rebuilt run is a
+        // resume, not a fresh startup.
+        sessionStartSource: 'resume',
+        checkpointNamespace: this.checkpointNamespace,
+        toolInputValidationErrors: this.toolInputValidationErrors,
+        // Steering stays live across a pause/resume cycle: steers queued while
+        // the resumed segment runs drain at its tool-batch boundaries.
+        steering: this.buildSteerWiring(streamId),
+        queuedCompaction: createQueuedCompactionControl({
+          streamId,
+          createdAt: this.jobCreatedAt,
+          providerExecutionId: this.providerExecutionId,
+          store: GenerationJobManager.getJobStore(),
+        }),
+        // Activity labels likewise survive pause/resume: post-resume tool
+        // batches keep claiming slots and generating group headers.
+        activityLabel,
+        activityPhase,
+        ...(this.compactionSemanticIndexSnapshot == null
+          ? {}
+          : { compactionSemanticIndex: this.compactionSemanticIndexSnapshot.entries }),
+        // Replay deferred tools discovered before the pause. With `messages: []` the
+        // discovery scan finds nothing, so these names restore the schemas to the
+        // rebuilt model binding. Undefined/empty for non-deferred turns is a no-op.
+        discoveredToolNames,
+        initialSessions,
+        ...resolveRunSeeds(this),
+        runId: this.responseMessageId,
+        signal: abortController.signal,
+        // The rebuilt graph numbers content indices from 0, but the aggregator was
+        // just seeded with the pre-pause parts at those same indices — shift every
+        // resumed step index past the seed, or the new output merges into (or, on a
+        // type mismatch, is silently dropped against) the pre-pause content. The
+        // steer wrapper composes on top: resumed indices shift by seed + any
+        // steer parts spliced in while the resumed segment streams.
+        customHandlers: reasoningLabel?.handlers(activityHandlers) ?? activityHandlers,
+        requestBody: config.configurable.requestBody,
+        promptClock: this.options.req,
+        codeApprovalMode: this.options.req.body.codeApprovalMode,
+        liveCodeApprovalMode: createConversationCodeApprovalModeSource({
+          follows: followsCodeApprovalMode,
+          run: this,
+          read: db.getConvoCodeApprovalMode,
+        }),
+        user: createSafeUser(this.options.req?.user),
+        traceContext: buildTraceContext(this.options),
+        tenantId: resolveRequestTenantId(this.options.req ?? {}),
+        summarizationConfig: appConfig?.summarization,
+        appConfig,
+        tokenCounter,
+        subagentUsageSink: createSubagentUsageSink(
+          this.collectedUsage,
+          this.buildSubagentUsageEmitter(appConfig),
+          this.buildDetachedSubagentUsageRecorder(balanceConfig, transactionsConfig),
+        ),
+        subagentTasks: this.options.subagentTasks,
+        runFiles: this.options.runFiles,
+        watch: this.options.watch,
+        sessionReads: this.options.sessionReads,
+        sessionStart: this.options.sessionStart,
+        sessionSend: this.options.sessionSend,
+        sessionSendApproval,
+      });
+
+      run = loop.run;
+
+      hydrateResumeRunSteps(runSteps, this.stepMap, run.Graph, seedContent);
+
+      this.run = run;
+      if (this._resolveRun) {
+        this._resolveRun(run);
+        this._resolveRun = null;
+      }
+
+      // Do NOT cache the rebuilt graph on resume: it was created with `messages: []`, so
+      // RedisJobStore.getContentParts() (which prefers a cached graph over reconstructing
+      // from the chunk log) would return only the resumed segment and drop the pre-pause
+      // assistant/tool-call content on a same-replica reload/status poll. Skipping it makes
+      // introspection fall back to the durable chunk reconstruction, which is complete.
+      // `setContentParts` still points the in-memory store at the seeded client content.
+      if (streamId && this.contentParts) {
+        GenerationJobManager.setContentParts(streamId, this.contentParts, this.jobCreatedAt);
+      }
+
+      // Carry the user's MCP auth into the rebuilt run so an approved MCP tool executes
+      // with the same OAuth/user credentials it had before the pause.
+      if (userMCPAuthMap != null) {
+        config.configurable.userMCPAuthMap = userMCPAuthMap;
+      }
+
+      /** @deprecated Agent Chain */
+      config.configurable.last_agent_id = agents[agents.length - 1].id;
+
+      /** Same flag-before-run ordering as chatCompletion's processStream. */
+      if (this.activityLabelsMarkedPromise != null) {
+        await this.activityLabelsMarkedPromise;
+      }
+      await this.publishRunContextMeta?.();
+      try {
+        await loop.execute((built) =>
+          built.resume(
+            resumeValue,
+            config,
+            { callbacks: { [Callback.TOOL_ERROR]: logToolError } },
+            commandOptions,
+          ),
+        );
+      } finally {
+        reasoningLabel?.complete();
+      }
+      this.completeActivityPhase(run, activityPhase);
+
+      config.signal = null;
+
+      // The model may pause AGAIN (another tool needs approval, or a follow-up
+      // question). Re-arm the same interrupt gate so the cycle can repeat.
+      await this.handleRunInterrupt(run, streamId);
+
+      // Mirror chatCompletion: settle label fills before the filter below can
+      // shift part positions out from under an in-flight fill's claimed index.
+      await this.settleActivityLabels();
+
+      // Strip hidden intermediate sequential-agent content
+      // before resume finalize/re-pause persistence reads `this.contentParts`, so a
+      // resumed sequential chain doesn't persist/emit outputs hide_sequential_outputs
+      // is meant to hide.
+      this.eventActorSummary =
+        getLatestEventActorSummary(this.contentParts) ?? this.eventActorSummary;
+      const contentBeforeReshape = [...this.contentParts];
+      this.applyHideSequentialOutputsFilter();
+      this.seededParts = countSeededParts(
+        contentBeforeReshape,
+        this.contentParts,
+        this.seededParts,
+      );
+      this.rebaseActivityPhaseBounds(contentBeforeReshape);
+      /** BaseClient spreads `metadata` onto the response row. */
+      this.metadata = settleOutputTruncation(this.truncationSink, this.contentParts, {
+        continued: this.options.req?.body?.isContinued === true,
+      });
+      settleA2AAnswer(this.run, this.contentParts);
+    } catch (err) {
+      if (isAgentAttachmentLimitError(err) || isAttachmentObjectNotFoundError(err)) {
+        logger.warn(
+          '[api/server/controllers/agents/client.js #resumeCompletion] Attachment rejected',
+          {
+            conversationId: this.conversationId,
+            ...getSafeErrorMetadata(err),
+          },
+        );
+        throw err;
+      }
+      if (isContentFilterError(err)) {
+        logger.warn(
+          '[api/server/controllers/agents/client.js #resumeCompletion] Blocked by content policy',
+          {
+            source: err?.body?.source,
+            field: err?.body?.field,
+            code: err?.code,
+          },
+        );
+        throw err;
+      }
+      if (isAgentRunCancellation(err, abortController.signal)) {
+        logger.debug(
+          '[api/server/controllers/agents/client.js #resumeCompletion] Aborted by user',
+          {
+            conversationId: this.conversationId,
+            ...getSafeErrorMetadata(err),
+          },
+        );
+      } else if (isStepLimitError(err)) {
+        /** Same contract as the initial turn: incomplete, not failed. A resumed run
+         *  inherits the budget of a turn that already spent steps before pausing, so
+         *  this boundary is if anything more likely to be reached here. */
+        this.stepLimitReached = true;
+        logger.warn(
+          '[api/server/controllers/agents/client.js #resumeCompletion] Tool call limit reached; ending the resumed turn as incomplete',
+          { conversationId: this.conversationId },
+        );
+      } else {
+        terminalRunError.log(err, abortController.signal);
+        this.contentParts.push({
+          type: ContentTypes.ERROR,
+          [ContentTypes.ERROR]: terminalRunError.getUserFacingError(err, () =>
+            getUserFacingRequestError(
+              'An error occurred while resuming the request',
+              err,
+              appConfig,
+            ),
+          ),
+        });
+      }
+    } finally {
+      await Promise.all([this.options.runFiles?.close(), this.options.sdkFiles?.close()]);
+      this.eventActorSummary =
+        getLatestEventActorSummary(this.contentParts) ?? this.eventActorSummary;
+      /** A run that never came to exist has no state of its own: keep the
+       * inherited meta so the persisted error response still seeds the next
+       * turn. A created run's neutral state may still clear it. */
+      this.contextMeta = this.run == null ? this.contextMeta : captureRunContextMeta(this);
+
+      this.finalizeSubagentContent();
+      this.stampMcpServerIdentities();
+      await this.settleActivityLabels();
+
+      if (this.pendingSubagentEmits.length > 0) {
+        await Promise.allSettled(this.pendingSubagentEmits);
+        this.pendingSubagentEmits = [];
+      }
+
+      try {
+        await this.recordCollectedUsage({
+          context: resolveRunUsageContext(abortController?.signal?.aborted === true),
+          balance: balanceConfig,
+          transactions: transactionsConfig,
+        });
+        await recordResumedFallbackUsage(db, turnUsage(this), {
+          seeded: this.seededParts,
+          unbilled: this.isUnbilled(),
+          usage: this.getStreamUsage(),
+          encoding: this.getEncoding(),
+          contentParts: this.contentParts,
+          collectedUsage: this.collectedUsage,
+          aborted: abortController?.signal?.aborted === true,
+          balance: balanceConfig,
+          transactions: transactionsConfig,
+        });
+      } catch (err) {
+        logger.error(
+          '[api/server/controllers/agents/client.js #resumeCompletion] Error in cleanup phase',
+          getSafeErrorMetadata(err),
+        );
+      }
+      if (this._resolveRun) {
+        this._resolveRun(this.run ?? null);
+        this._resolveRun = null;
+      }
+      run = null;
+      config = null;
+    }
+  }
+
+  /**
+   * Resolves with the agent run once it is initialized, or `null` if
+   * initialization fails. Lets immediate-mode title generation await the run
+   * instead of throwing when fired before `chatCompletion` assigns `this.run`.
+   * Rejects promptly if the provided signal aborts before the run is ready.
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<AgentRun | null>}
+   */
+  _waitForRun(signal) {
+    if (this.run) {
+      return Promise.resolve(this.run);
+    }
+    if (!this._runReady) {
+      this._runReady = new Promise((resolve) => {
+        this._resolveRun = resolve;
+      });
+    }
+    if (!signal) {
+      return this._runReady;
+    }
+    if (signal.aborted) {
+      return Promise.reject(new Error('Aborted before run initialization'));
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(new Error('Aborted before run initialization'));
+      signal.addEventListener('abort', onAbort, { once: true });
+      this._runReady.then((run) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(run);
+      });
+    });
+  }
+
+  /**
+   * @param {Object} params
+   * @param {string} params.text
+   * @param {AbortController} params.abortController
+   * @param {boolean} [params.immediate] When true, the title is generated as soon
+   *   as the request is made — the run is awaited (instead of throwing) and the
+   *   title derives from the user's input only (`contentParts` is empty).
+   */
+  async titleConvo({ text, abortController, immediate = false }) {
+    const remote = resolveA2ATitle(this.options, text);
+    if (remote) {
+      return remote.title;
+    }
+    if (!this.run) {
+      if (!immediate) {
+        throw new Error('Run not initialized');
+      }
+      await this._waitForRun(abortController?.signal);
+      if (!this.run) {
+        logger.debug(
+          '[api/server/controllers/agents/client.js #titleConvo] Run unavailable for immediate title generation',
+        );
+        return;
+      }
+    }
+    const { req, agent } = this.options;
+
+    if (req?.body?.isTemporary) {
+      logger.debug(
+        `[api/server/controllers/agents/client.js #titleConvo] Skipping title generation for temporary conversation`,
+      );
+      return;
+    }
+
+    /** Reads the turn at entry: `disposeClient` clears these fields and can race the title. */
+    return generateRunTitle(
+      { db, recordUsage: (charge) => this.recordCollectedUsage(charge) },
+      {
+        req,
+        agent,
+        text,
+        run: this.run,
+        userId: this.user,
+        signal: abortController.signal,
+        contentParts: immediate ? [] : this.contentParts,
+        ids: {
+          messageId: this.responseMessageId,
+          conversationId: this.conversationId,
+          parentMessageId: this.parentMessageId,
+        },
+      },
+    );
+  }
+
+  /**
+   * @param {object} params
+   * @param {number} params.promptTokens
+   * @param {number} params.completionTokens
+   * @param {string} [params.model]
+   * @param {OpenAIUsageMetadata} [params.usage]
+   * @param {AppConfig['balance']} [params.balance]
+   * @param {AppConfig['transactions']} [params.transactions]
+   * @param {string} [params.context='message']
+   * @returns {Promise<void>}
+   */
+  async recordTokenUsage({
+    model,
+    usage,
+    balance,
+    transactions,
+    promptTokens,
+    completionTokens,
+    context,
+  }) {
+    if (this.isUnbilled()) {
+      return;
+    }
+    await recordTurnFallbackUsage(db, turnUsage(this), {
+      model,
+      usage,
+      balance,
+      transactions,
+      promptTokens,
+      completionTokens,
+      context,
+      collectedUsage: this.collectedUsage,
+      contentParts: this.contentParts,
+      maxContextTokens: this.maxContextTokens,
+      aborted: this.abortController?.signal?.aborted === true,
+    });
+  }
+
+  /** Anthropic Claude models use a distinct BPE tokenizer; all others default to o200k_base. */
+  getEncoding() {
+    if (this.model && this.model.toLowerCase().includes('claude')) {
+      return 'claude';
+    }
+    return 'o200k_base';
+  }
+}
+
+AgentClient.buildTraceContext = buildTraceContext;
+
+module.exports = AgentClient;
